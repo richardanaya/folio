@@ -1,6 +1,5 @@
 import './styles.css';
 import { PdfEngine } from './pdfEngine';
-import { generateSamplePdf } from './samplePdf';
 import { SpatialXrReader } from './xrReader';
 import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, PaperFinish, ReaderSettings } from './types';
 
@@ -36,7 +35,6 @@ class FolioApp {
   private fileInput = document.getElementById('file-input') as HTMLInputElement;
   private landing = document.getElementById('landing') as HTMLElement;
   private dropFolio = document.getElementById('drop-folio') as HTMLButtonElement;
-  private btnSample = document.getElementById('btn-sample') as HTMLButtonElement;
   private dragOverlay = document.getElementById('drag-overlay') as HTMLElement;
 
   private reader = document.getElementById('reader') as HTMLElement;
@@ -212,10 +210,6 @@ class FolioApp {
     this.fileInput.addEventListener('change', () => {
       const file = this.fileInput.files?.[0];
       if (file) void this.openFile(file);
-    });
-
-    this.btnSample.addEventListener('click', () => {
-      void this.openSampleMonograph();
     });
 
     // Whole-page drag & drop anywhere
@@ -753,18 +747,6 @@ class FolioApp {
       console.error('Failed to open PDF:', err);
       this.setLoading(false);
       this.showToast('Could not open that PDF — it may be corrupted or encrypted.');
-    }
-  }
-
-  private async openSampleMonograph(): Promise<void> {
-    this.setLoading(true);
-    try {
-      const bytes = generateSamplePdf();
-      await this.loadPdfBytes(bytes, 'On Quiet Reading.pdf');
-    } catch (err) {
-      console.error('Failed to open sample PDF:', err);
-      this.setLoading(false);
-      this.showToast('Unable to open sample document.');
     }
   }
 

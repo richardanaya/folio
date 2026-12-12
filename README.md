@@ -11,8 +11,7 @@ A serene, minimalistic PDF reader crafted to make reading pages a genuine pleasu
 Most browser PDF viewers surround your document with cramped toolbars and harsh chrome. **Folio** strips everything away until only light, paper, and proportion remain:
 
 - **Effortless opening**: Drag and drop a PDF anywhere onto the window, or click the centerpiece folio card to pick a file from your device. Everything runs **100% locally in your browser** with zero uploads.
-- **Built-in sample monograph**: Try the full reading experience—including book spreads, bookmarks, fullscreen, and WebXR—with one click even without a local PDF on hand.
-- **Distraction-free Fullscreen**: Floating glass controls dissolve smoothly while you read, leaving only your page and a whisper-thin reading progress hairline.
+- **Distraction-free Fullscreen**: Floating glass controls stay hidden until you hover the top or bottom edge, leaving only your pages and a whisper-thin reading progress hairline.
 - **Single Page & Book Spreads**: Read one focused page at a time or open a two-page book spread with a subtle center spine shadow and optional solo cover alignment.
 - **Eye-Comfort Atmospheres & Paper Finishes**: Switch rooms between *Nocturne*, *Sepia*, and *Ivory*, and tune paper tones between *Crisp*, *Warm*, and *Midnight Ink* for comfortable late-night reading.
 - **WebXR Spatial Sanctuary**: Float your document in a tranquil curved spatial pavilion in **Immersive VR**, **Passthrough AR** (on supported headsets like Meta Quest, Apple Vision Pro, or Android XR), or **3D Desktop Preview**.
