@@ -14,6 +14,8 @@ class FolioApp {
   private meta: DocumentMeta | null = null;
   private currentPage = 1;
   private lastRenderedVisible: number[] = [];
+  private hasPaintedCurrentDoc = false;
+  private slowRenderTimer: number | null = null;
   private zoom = 1;
   private panX = 0;
   private panY = 0;
@@ -694,6 +696,35 @@ class FolioApp {
   // Document Loading
   // ---------------------------------------------------------------------------
 
+  private clearCanvases(): void {
+    for (const c of [this.canvasLeft, this.canvasRight, this.flipCanvasFront, this.flipCanvasBack]) {
+      c.width = 0;
+      c.height = 0;
+      c.style.width = '';
+      c.style.height = '';
+    }
+  }
+
+  private scheduleSlowSpinner(): void {
+    this.cancelSlowSpinner();
+    this.slowRenderTimer = window.setTimeout(() => {
+      if (this.hasPaintedCurrentDoc) {
+        this.loadingOverlay.classList.add('is-transparent');
+        this.loadingOverlay.classList.remove('hidden');
+      }
+    }, 140);
+  }
+
+  private cancelSlowSpinner(): void {
+    if (this.slowRenderTimer !== null) {
+      window.clearTimeout(this.slowRenderTimer);
+      this.slowRenderTimer = null;
+    }
+    if (this.hasPaintedCurrentDoc) {
+      this.loadingOverlay.classList.add('hidden');
+    }
+  }
+
   private setLoading(loading: boolean, transparent = false): void {
     this.loadingOverlay.classList.toggle('is-transparent', transparent);
     this.loadingOverlay.classList.toggle('hidden', !loading);
@@ -739,6 +770,8 @@ class FolioApp {
     }
 
     this.setLoading(true);
+    this.hasPaintedCurrentDoc = false;
+    this.clearCanvases();
     const meta = await this.engine.loadFromArrayBuffer(bytes, fileName);
     this.finishActiveFlip();
     this.meta = meta;
@@ -763,10 +796,6 @@ class FolioApp {
 
     this.buildOutlineList(meta.outline);
     await this.renderCurrentView();
-
-    // Wait one paint frame so the fully rendered canvases reveal smoothly with zero blank flash
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    this.setLoading(false);
     this.wakeHud();
 
     if (savedPage > 1) {
@@ -778,6 +807,11 @@ class FolioApp {
     if (document.fullscreenElement) {
       void document.exitFullscreen();
     }
+    this.finishActiveFlip();
+    this.cancelSlowSpinner();
+    this.hasPaintedCurrentDoc = false;
+    this.clearCanvases();
+    this.setLoading(false);
     this.closeDrawer();
     this.appearancePopover.classList.add('hidden');
     this.btnAppearance.classList.remove('active');
@@ -836,6 +870,10 @@ class FolioApp {
     const vpWidth = Math.max(240, this.stageViewport.clientWidth - (document.fullscreenElement ? 36 : 84));
     const vpHeight = Math.max(260, this.stageViewport.clientHeight - (document.fullscreenElement ? 28 : 76));
     const maxPageW = isTwoPage ? Math.floor(vpWidth / 2) : vpWidth;
+
+    if (this.hasPaintedCurrentDoc) {
+      this.scheduleSlowSpinner();
+    }
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const canAnimateSpreadFlip =
@@ -996,6 +1034,16 @@ class FolioApp {
 
     this.lastRenderedVisible = visible;
     this.applyPanTransform();
+
+    if (!this.hasPaintedCurrentDoc) {
+      this.hasPaintedCurrentDoc = true;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (version === this.renderVersion) {
+        this.setLoading(false);
+      }
+    } else {
+      this.cancelSlowSpinner();
+    }
 
     if (this.isXrOpen && this.xrReader) {
       void this.xrReader.refreshDocumentTexture(direction);

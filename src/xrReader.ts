@@ -309,10 +309,10 @@ export class SpatialXrReader {
           : [state.visiblePages[0], prevPages[1]];
 
       const [underComp, finalComp, frontLeaf, backLeaf] = await Promise.all([
-        this.engine.renderSpatialTextureCanvas(underPages, state.paperFinish, 1920),
-        this.engine.renderSpatialTextureCanvas(state.visiblePages, state.paperFinish, 1920),
-        this.engine.renderSingleSpatialPage(frontPageNum, state.paperFinish, 1400),
-        this.engine.renderSingleSpatialPage(backPageNum, state.paperFinish, 1400),
+        this.engine.renderSpatialTextureCanvas(underPages, state.paperFinish, 1800),
+        this.engine.renderSpatialTextureCanvas(state.visiblePages, state.paperFinish, 1800),
+        this.engine.renderSingleSpatialPage(frontPageNum, state.paperFinish, 1800),
+        this.engine.renderSingleSpatialPage(backPageNum, state.paperFinish, 1800),
       ]);
 
       if (token !== this.renderToken) return;
@@ -336,7 +336,7 @@ export class SpatialXrReader {
     const { canvas, aspect } = await this.engine.renderSpatialTextureCanvas(
       state.visiblePages,
       state.paperFinish,
-      1920
+      1800
     );
 
     if (token !== this.renderToken) return;

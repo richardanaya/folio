@@ -1,5 +1,5 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
 import type { DocumentMeta, LayoutMode, OutlineNode, PaperFinish } from './types';
 
 // Configure bundled worker so it works reliably both locally and on GitHub Pages
@@ -17,17 +17,20 @@ interface CachedBitmap {
 
 export class PdfEngine {
   private doc: PDFDocumentProxy | null = null;
+  private docSessionId = 0;
   private meta: DocumentMeta | null = null;
   private pageCache = new Map<number, PDFPageProxy>();
   private renderCache = new Map<string, CachedBitmap>();
-  private activeTasks = new Map<HTMLCanvasElement, RenderTask>();
-  private maxCacheEntries = 14;
+  private inFlightRenders = new Map<string, Promise<CachedBitmap>>();
+  private pageQueues = new Map<number, Promise<void>>();
+  private maxCacheEntries = 24;
 
   public async loadFromArrayBuffer(
     data: Uint8Array,
     fileName: string
   ): Promise<DocumentMeta> {
     await this.dispose();
+    const session = ++this.docSessionId;
 
     // Clone buffer because PDF.js transfers ownership to its worker
     const copy = new Uint8Array(data.byteLength);
@@ -39,6 +42,10 @@ export class PdfEngine {
     });
 
     const doc = await loadingTask.promise;
+    if (session !== this.docSessionId) {
+      await doc.destroy();
+      throw new Error('Superseded document load');
+    }
     this.doc = doc;
 
     let title = fileName.replace(/\.pdf$/i, '').trim() || 'Untitled Document';
@@ -75,14 +82,9 @@ export class PdfEngine {
   }
 
   public async dispose(): Promise<void> {
-    for (const task of this.activeTasks.values()) {
-      try {
-        task.cancel();
-      } catch {
-        // Ignore cancellation errors
-      }
-    }
-    this.activeTasks.clear();
+    this.docSessionId++;
+    this.inFlightRenders.clear();
+    this.pageQueues.clear();
     this.renderCache.clear();
     for (const page of this.pageCache.values()) {
       try {
@@ -135,12 +137,10 @@ export class PdfEngine {
 
     if (separateCover) {
       if (p === 1) return [1];
-      // Pages 2-3, 4-5, 6-7...
       const left = p % 2 === 0 ? p : p - 1;
       const right = left + 1;
       return right <= total ? [left, right] : [left];
     } else {
-      // Pages 1-2, 3-4, 5-6...
       const left = p % 2 === 1 ? p : p - 1;
       const right = left + 1;
       return right <= total ? [left, right] : [left];
@@ -174,6 +174,86 @@ export class PdfEngine {
   }
 
   /**
+   * Serializes per-page PDF.js renders and deduplicates identical resolution requests
+   * so prefetch, main view, thumbnails, and WebXR never race or corrupt the same page.
+   */
+  private async renderPageBitmap(
+    pageNumber: number,
+    pixelWidth: number,
+    pixelHeight: number,
+    scale: number
+  ): Promise<CachedBitmap> {
+    const session = this.docSessionId;
+    const cacheKey = `${session}:${pageNumber}@${pixelWidth}x${pixelHeight}`;
+
+    const hit = this.renderCache.get(cacheKey);
+    if (hit) {
+      this.renderCache.delete(cacheKey);
+      this.renderCache.set(cacheKey, hit);
+      return hit;
+    }
+
+    const inFlight = this.inFlightRenders.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const prevQueue = this.pageQueues.get(pageNumber) ?? Promise.resolve();
+
+    let releaseQueue!: () => void;
+    const nextQueue = new Promise<void>((resolve) => {
+      releaseQueue = resolve;
+    });
+    this.pageQueues.set(pageNumber, prevQueue.then(() => nextQueue));
+
+    const promise = (async (): Promise<CachedBitmap> => {
+      try {
+        await prevQueue;
+        if (session !== this.docSessionId) {
+          throw new Error('Document changed');
+        }
+
+        const cachedAfterWait = this.renderCache.get(cacheKey);
+        if (cachedAfterWait) return cachedAfterWait;
+
+        const page = await this.getPage(pageNumber);
+        const offscreen = document.createElement('canvas');
+        offscreen.width = pixelWidth;
+        offscreen.height = pixelHeight;
+        const ctx = offscreen.getContext('2d', { alpha: false });
+        if (!ctx) throw new Error('Could not obtain 2D canvas context');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, pixelWidth, pixelHeight);
+
+        const renderViewport = page.getViewport({ scale });
+        await page.render({
+          canvasContext: ctx,
+          viewport: renderViewport,
+          canvas: offscreen,
+        }).promise;
+
+        const entry: CachedBitmap = {
+          canvas: offscreen,
+          width: pixelWidth,
+          height: pixelHeight,
+          key: cacheKey,
+        };
+        if (session === this.docSessionId) {
+          this.storeInCache(cacheKey, entry);
+        }
+        return entry;
+      } finally {
+        this.inFlightRenders.delete(cacheKey);
+        releaseQueue();
+      }
+    })();
+
+    this.inFlightRenders.set(cacheKey, promise);
+    return promise;
+  }
+
+  /**
    * Renders a single page crisply to a cached offscreen canvas (HiDPI) without
    * touching any visible DOM canvas yet—ideal for double-buffered 3D page turns.
    */
@@ -198,38 +278,14 @@ export class PdfEngine {
     const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
     const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
 
-    const cacheKey = `${pageNumber}@${pixelWidth}x${pixelHeight}`;
-    const hit = this.renderCache.get(cacheKey);
-    if (hit) {
-      this.renderCache.delete(cacheKey);
-      this.renderCache.set(cacheKey, hit);
-      return { canvas: hit.canvas, cssWidth, cssHeight };
-    }
+    const entry = await this.renderPageBitmap(
+      pageNumber,
+      pixelWidth,
+      pixelHeight,
+      cssScale * dpr
+    );
 
-    const offscreen = document.createElement('canvas');
-    offscreen.width = pixelWidth;
-    offscreen.height = pixelHeight;
-    const ctx = offscreen.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('Could not obtain 2D canvas context');
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, pixelWidth, pixelHeight);
-
-    const renderViewport = page.getViewport({ scale: cssScale * dpr });
-    await page.render({
-      canvasContext: ctx,
-      viewport: renderViewport,
-      canvas: offscreen,
-    }).promise;
-
-    this.storeInCache(cacheKey, {
-      canvas: offscreen,
-      width: pixelWidth,
-      height: pixelHeight,
-      key: cacheKey,
-    });
-
-    return { canvas: offscreen, cssWidth, cssHeight };
+    return { canvas: entry.canvas, cssWidth, cssHeight };
   }
 
   public blitToCanvas(
@@ -239,97 +295,6 @@ export class PdfEngine {
     cssHeight: number
   ): void {
     this.blitCanvas(source, target, cssWidth, cssHeight);
-  }
-
-  /**
-   * Renders a single page crisply onto a target canvas using an offscreen buffer
-   * so the visible canvas never flickers blank during page turns or zooms.
-   */
-  public async renderPageToCanvas(
-    pageNumber: number,
-    targetCanvas: HTMLCanvasElement,
-    maxCssWidth: number,
-    maxCssHeight: number,
-    zoom = 1
-  ): Promise<{ cssWidth: number; cssHeight: number }> {
-    const page = await this.getPage(pageNumber);
-    const baseViewport = page.getViewport({ scale: 1 });
-
-    // Fit cleanly inside available stage dimensions
-    const fitScale = Math.min(
-      maxCssWidth / baseViewport.width,
-      maxCssHeight / baseViewport.height
-    );
-    const cssScale = Math.max(0.15, fitScale * zoom);
-    const cssWidth = Math.round(baseViewport.width * cssScale);
-    const cssHeight = Math.round(baseViewport.height * cssScale);
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
-    const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
-
-    const cacheKey = `${pageNumber}@${pixelWidth}x${pixelHeight}`;
-    const hit = this.renderCache.get(cacheKey);
-    if (hit) {
-      // Refresh LRU ordering
-      this.renderCache.delete(cacheKey);
-      this.renderCache.set(cacheKey, hit);
-      this.blitCanvas(hit.canvas, targetCanvas, cssWidth, cssHeight);
-      return { cssWidth, cssHeight };
-    }
-
-    // Cancel any previous in-flight render for this canvas
-    const existing = this.activeTasks.get(targetCanvas);
-    if (existing) {
-      try {
-        existing.cancel();
-      } catch {
-        // Ignore
-      }
-      this.activeTasks.delete(targetCanvas);
-    }
-
-    const offscreen = document.createElement('canvas');
-    offscreen.width = pixelWidth;
-    offscreen.height = pixelHeight;
-    const ctx = offscreen.getContext('2d', { alpha: false });
-    if (!ctx) throw new Error('Could not obtain 2D canvas context');
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, pixelWidth, pixelHeight);
-
-    const renderViewport = page.getViewport({ scale: cssScale * dpr });
-    const renderTask = page.render({
-      canvasContext: ctx,
-      viewport: renderViewport,
-      canvas: offscreen,
-    });
-
-    this.activeTasks.set(targetCanvas, renderTask);
-
-    try {
-      await renderTask.promise;
-    } catch (err: unknown) {
-      const name = (err as { name?: string })?.name;
-      if (name === 'RenderingCancelledException') {
-        return { cssWidth, cssHeight };
-      }
-      throw err;
-    } finally {
-      if (this.activeTasks.get(targetCanvas) === renderTask) {
-        this.activeTasks.delete(targetCanvas);
-      }
-    }
-
-    this.storeInCache(cacheKey, {
-      canvas: offscreen,
-      width: pixelWidth,
-      height: pixelHeight,
-      key: cacheKey,
-    });
-
-    this.blitCanvas(offscreen, targetCanvas, cssWidth, cssHeight);
-    return { cssWidth, cssHeight };
   }
 
   /**
@@ -344,101 +309,48 @@ export class PdfEngine {
     const total = this.getPageCount();
     if (pageNumber < 1 || pageNumber > total) return;
 
-    const page = await this.getPage(pageNumber);
-    const baseViewport = page.getViewport({ scale: 1 });
-    const fitScale = Math.min(
-      maxCssWidth / baseViewport.width,
-      maxCssHeight / baseViewport.height
-    );
-    const cssScale = Math.max(0.15, fitScale * zoom);
-    const cssWidth = Math.round(baseViewport.width * cssScale);
-    const cssHeight = Math.round(baseViewport.height * cssScale);
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-    const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
-    const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
-
-    const cacheKey = `${pageNumber}@${pixelWidth}x${pixelHeight}`;
-    if (this.renderCache.has(cacheKey)) return;
-
-    const offscreen = document.createElement('canvas');
-    offscreen.width = pixelWidth;
-    offscreen.height = pixelHeight;
-    const ctx = offscreen.getContext('2d', { alpha: false });
-    if (!ctx) return;
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, pixelWidth, pixelHeight);
-
-    const renderViewport = page.getViewport({ scale: cssScale * dpr });
     try {
-      await page.render({
-        canvasContext: ctx,
-        viewport: renderViewport,
-        canvas: offscreen,
-      }).promise;
-
-      this.storeInCache(cacheKey, {
-        canvas: offscreen,
-        width: pixelWidth,
-        height: pixelHeight,
-        key: cacheKey,
-      });
+      await this.renderPageOffscreen(pageNumber, maxCssWidth, maxCssHeight, zoom);
     } catch {
       // Ignore background prefetch errors
     }
   }
 
   /**
-   * Renders a small thumbnail canvas for the page overview grid.
+   * Renders a small thumbnail canvas for the page overview grid (serialized per page).
    */
   public async renderThumbnail(pageNumber: number, targetWidth = 220): Promise<HTMLCanvasElement> {
     const page = await this.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
     const scale = targetWidth / base.width;
-    const viewport = page.getViewport({ scale });
+    const w = Math.max(1, Math.round(base.width * scale));
+    const h = Math.max(1, Math.round(base.height * scale));
 
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(viewport.width));
-    canvas.height = Math.max(1, Math.round(viewport.height));
-    const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) return canvas;
-
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    await page.render({
-      canvasContext: ctx,
-      viewport,
-      canvas,
-    }).promise;
-
-    return canvas;
+    const entry = await this.renderPageBitmap(pageNumber, w, h, scale);
+    const copy = document.createElement('canvas');
+    copy.width = entry.width;
+    copy.height = entry.height;
+    copy.getContext('2d', { alpha: false })?.drawImage(entry.canvas, 0, 0);
+    return copy;
   }
 
   /**
    * Renders a single high-resolution page canvas with paper finish applied,
-   * used for individual leaves during 3D WebXR page turns.
+   * backed by the deduplicated per-page cache so WebXR never re-renders the same page twice.
    */
   public async renderSingleSpatialPage(
     pageNumber: number,
     paperFinish: PaperFinish,
-    maxPageHeightPx = 1536
+    maxPageHeightPx = 1800
   ): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
     const page = await this.getPage(pageNumber);
     const base = page.getViewport({ scale: 1 });
     const scale = Math.min(maxPageHeightPx / base.height, 2.5);
-    const vp = page.getViewport({ scale });
+    const w = Math.max(1, Math.round(base.width * scale));
+    const h = Math.max(1, Math.round(base.height * scale));
 
-    const raw = document.createElement('canvas');
-    raw.width = Math.max(1, Math.round(vp.width));
-    raw.height = Math.max(1, Math.round(vp.height));
-    const rctx = raw.getContext('2d', { alpha: false });
-    if (rctx) {
-      rctx.fillStyle = '#ffffff';
-      rctx.fillRect(0, 0, raw.width, raw.height);
-      await page.render({ canvasContext: rctx, viewport: vp, canvas: raw }).promise;
-    }
+    const entry = await this.renderPageBitmap(pageNumber, w, h, scale);
+    const raw = entry.canvas;
 
     if (paperFinish === 'original') {
       return { canvas: raw, aspect: raw.width / raw.height };
@@ -457,33 +369,17 @@ export class PdfEngine {
   }
 
   /**
-   * Renders a high-resolution composite canvas (single page or open two-page book spread
-   * with subtle center spine shadow and paper finish) for WebXR spatial textures.
+   * Composes a high-resolution spatial texture canvas (single page or open two-page book spread
+   * with subtle center spine shadow and paper finish) from deduplicated single-page renders.
    */
   public async renderSpatialTextureCanvas(
     pages: number[],
     paperFinish: PaperFinish,
-    maxPageHeightPx = 1920
+    maxPageHeightPx = 1800
   ): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
-    const renderedPages: HTMLCanvasElement[] = [];
-
-    for (const pageNum of pages) {
-      const page = await this.getPage(pageNum);
-      const base = page.getViewport({ scale: 1 });
-      const scale = Math.min(maxPageHeightPx / base.height, 2.8);
-      const vp = page.getViewport({ scale });
-
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(vp.width));
-      c.height = Math.max(1, Math.round(vp.height));
-      const ctx = c.getContext('2d', { alpha: false });
-      if (ctx) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, c.width, c.height);
-        await page.render({ canvasContext: ctx, viewport: vp, canvas: c }).promise;
-      }
-      renderedPages.push(c);
-    }
+    const renderedPages = await Promise.all(
+      pages.map((pageNum) => this.renderSingleSpatialPage(pageNum, 'original', maxPageHeightPx))
+    );
 
     const composite = document.createElement('canvas');
     const cctx = composite.getContext('2d', { alpha: false });
@@ -494,15 +390,15 @@ export class PdfEngine {
     }
 
     if (renderedPages.length === 1) {
-      const p = renderedPages[0];
+      const p = renderedPages[0].canvas;
       composite.width = p.width;
       composite.height = p.height;
       this.applyCanvasFilter(cctx, paperFinish);
       cctx.drawImage(p, 0, 0);
       cctx.filter = 'none';
     } else {
-      const left = renderedPages[0];
-      const right = renderedPages[1];
+      const left = renderedPages[0].canvas;
+      const right = renderedPages[1].canvas;
       const h = Math.max(left.height, right.height);
       const wLeft = Math.round((left.width * h) / left.height);
       const wRight = Math.round((right.width * h) / right.height);

@@ -639,7 +639,7 @@ body {
   display: flex;
   line-height: 0;
   overflow: hidden;
-  background: #ffffff;
+  background: transparent;
   border-radius: 3px;
 }
 
@@ -780,7 +780,7 @@ body {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   overflow: hidden;
-  background: #ffffff;
+  background: transparent;
 }
 
 .flip-face-front {
@@ -1441,14 +1441,25 @@ body {
 }
 
 .thumb-frame {
+  position: relative;
   width: 100%;
   aspect-ratio: 1 / 1.38;
   border-radius: 4px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.04);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.thumb-frame:empty::after {
+  content: '';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: folioSpin 0.8s linear infinite;
 }
 
 .thumb-frame canvas {
