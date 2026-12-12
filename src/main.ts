@@ -4,7 +4,7 @@ import { generateSamplePdf } from './samplePdf';
 import { SpatialXrReader } from './xrReader';
 import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, PaperFinish, ReaderSettings } from './types';
 
-const SETTINGS_KEY = 'folio.settings.v1';
+const SETTINGS_KEY = 'folio.settings.v2';
 const POSITIONS_KEY = 'folio.positions.v1';
 
 class FolioApp {
@@ -13,6 +13,7 @@ class FolioApp {
 
   private meta: DocumentMeta | null = null;
   private currentPage = 1;
+  private lastRenderedVisible: number[] = [];
   private zoom = 1;
   private panX = 0;
   private panY = 0;
@@ -21,8 +22,8 @@ class FolioApp {
   private settings: ReaderSettings = {
     atmosphere: 'nocturne',
     paperFinish: 'original',
-    layout: 'single',
-    separateCover: true,
+    layout: 'spread',
+    separateCover: false,
   };
 
   // DOM references
@@ -42,6 +43,11 @@ class FolioApp {
   private spineShadow = document.getElementById('spine-shadow') as HTMLElement;
   private canvasLeft = document.getElementById('canvas-left') as HTMLCanvasElement;
   private canvasRight = document.getElementById('canvas-right') as HTMLCanvasElement;
+  private flipLayer = document.getElementById('flip-layer') as HTMLElement;
+  private flipUnderShadow = document.getElementById('flip-under-shadow') as HTMLElement;
+  private flipLeaf = document.getElementById('flip-leaf') as HTMLElement;
+  private flipCanvasFront = document.getElementById('flip-canvas-front') as HTMLCanvasElement;
+  private flipCanvasBack = document.getElementById('flip-canvas-back') as HTMLCanvasElement;
 
   private docTitle = document.getElementById('doc-title') as HTMLElement;
   private btnCloseDoc = document.getElementById('btn-close-doc') as HTMLButtonElement;
@@ -105,12 +111,15 @@ class FolioApp {
   private thumbObserver: IntersectionObserver | null = null;
   private thumbnailsBuiltForDocId: string | null = null;
 
-  // Panning state when zoomed
+  // Panning & flip state
   private isPanning = false;
+  private panMoved = false;
   private panStartX = 0;
   private panStartY = 0;
   private panOriginX = 0;
   private panOriginY = 0;
+  private finishFlipCallback: (() => void) | null = null;
+  private flipTimer: number | null = null;
 
   // Touch swipe state
   private touchStartX = 0;
@@ -259,13 +268,31 @@ class FolioApp {
     this.btnZoomOut.addEventListener('click', () => void this.setZoom(this.zoom - 0.2));
     this.btnZoomReset.addEventListener('click', () => void this.setZoom(1));
 
-    // Double-click page stage for quick comfort zoom
-    this.pageSpread.addEventListener('dblclick', () => {
-      void this.setZoom(this.zoom > 1.05 ? 1 : 1.55);
+    // Direct click on pages to flip like a real open book
+    this.sheetLeft.addEventListener('click', (e) => {
+      if (this.panMoved || !this.meta) return;
+      if (this.lastRenderedVisible.length === 2) {
+        void this.prevPage();
+      } else {
+        // Single page or solo cover: right half opens/advances, left half turns back
+        const rect = this.sheetLeft.getBoundingClientRect();
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        if (this.currentPage === 1 || relX >= 0.42) {
+          void this.nextPage();
+        } else {
+          void this.prevPage();
+        }
+      }
+    });
+
+    this.sheetRight.addEventListener('click', () => {
+      if (this.panMoved || !this.meta) return;
+      void this.nextPage();
     });
 
     // Click-and-drag panning when zoomed in
     this.stageViewport.addEventListener('pointerdown', (e) => {
+      this.panMoved = false;
       if (this.zoom <= 1.02) return;
       if ((e.target as HTMLElement).closest('button')) return;
       this.isPanning = true;
@@ -281,8 +308,11 @@ class FolioApp {
         this.wakeHud();
       }
       if (!this.isPanning) return;
-      this.panX = this.panOriginX + (e.clientX - this.panStartX);
-      this.panY = this.panOriginY + (e.clientY - this.panStartY);
+      const dx = e.clientX - this.panStartX;
+      const dy = e.clientY - this.panStartY;
+      if (Math.hypot(dx, dy) > 5) this.panMoved = true;
+      this.panX = this.panOriginX + dx;
+      this.panY = this.panOriginY + dy;
       this.applyPanTransform();
     });
 
@@ -687,7 +717,9 @@ class FolioApp {
     }
 
     const meta = await this.engine.loadFromArrayBuffer(bytes, fileName);
+    this.finishActiveFlip();
     this.meta = meta;
+    this.lastRenderedVisible = [];
     this.zoom = 1;
     this.panX = 0;
     this.panY = 0;
@@ -732,10 +764,36 @@ class FolioApp {
   // Rendering & Navigation
   // ---------------------------------------------------------------------------
 
+  private finishActiveFlip(): void {
+    if (this.flipTimer !== null) {
+      window.clearTimeout(this.flipTimer);
+      this.flipTimer = null;
+    }
+    if (this.finishFlipCallback) {
+      const cb = this.finishFlipCallback;
+      this.finishFlipCallback = null;
+      cb();
+    }
+    this.flipLayer.classList.add('hidden');
+    this.flipLeaf.className = 'flip-leaf';
+    this.flipUnderShadow.className = 'flip-under-shadow';
+  }
+
+  private cloneCanvasTo(source: HTMLCanvasElement, target: HTMLCanvasElement): void {
+    target.width = source.width;
+    target.height = source.height;
+    const ctx = target.getContext('2d', { alpha: false });
+    if (ctx && source.width > 0 && source.height > 0) {
+      ctx.drawImage(source, 0, 0);
+    }
+  }
+
   private async renderCurrentView(direction?: 'next' | 'prev'): Promise<void> {
     if (!this.meta) return;
+    this.finishActiveFlip();
     const version = ++this.renderVersion;
 
+    const prevVisible = [...this.lastRenderedVisible];
     const visible = this.engine.getVisiblePages(
       this.currentPage,
       this.settings.layout,
@@ -747,40 +805,155 @@ class FolioApp {
     this.savePagePosition(this.meta.id, this.currentPage);
     this.updateChromeState(visible);
 
-    if (direction) {
-      const cls = direction === 'next' ? 'turning-next' : 'turning-prev';
-      this.pageSpread.classList.add(cls);
-      window.setTimeout(() => this.pageSpread.classList.remove(cls), 170);
-    }
-
     const isTwoPage = visible.length === 2;
-    this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
-    this.sheetRight.classList.toggle('hidden', !isTwoPage);
-    this.spineShadow.classList.toggle('hidden', !isTwoPage);
-
     const vpWidth = Math.max(240, this.stageViewport.clientWidth - (document.fullscreenElement ? 36 : 84));
     const vpHeight = Math.max(260, this.stageViewport.clientHeight - (document.fullscreenElement ? 28 : 76));
     const maxPageW = isTwoPage ? Math.floor(vpWidth / 2) : vpWidth;
 
-    const tasks: Promise<unknown>[] = [
-      this.engine.renderPageToCanvas(visible[0], this.canvasLeft, maxPageW, vpHeight, this.zoom),
-    ];
-    if (isTwoPage) {
-      tasks.push(
-        this.engine.renderPageToCanvas(visible[1], this.canvasRight, maxPageW, vpHeight, this.zoom)
-      );
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const canAnimateSpreadFlip =
+      Boolean(direction) &&
+      !reducedMotion &&
+      !this.isXrOpen &&
+      this.zoom <= 1.02 &&
+      prevVisible.length === 2 &&
+      visible.length === 2 &&
+      this.canvasLeft.width > 0 &&
+      this.canvasRight.width > 0;
+
+    const canAnimateSingleFlip =
+      Boolean(direction) &&
+      !reducedMotion &&
+      !this.isXrOpen &&
+      this.zoom <= 1.02 &&
+      prevVisible.length === 1 &&
+      visible.length === 1 &&
+      this.canvasLeft.width > 0;
+
+    if (canAnimateSpreadFlip && direction) {
+      // Pre-render the destination spread offscreen so both sides of the turning leaf are razor sharp
+      const [nextLeft, nextRight] = await Promise.all([
+        this.engine.renderPageOffscreen(visible[0], maxPageW, vpHeight, this.zoom),
+        this.engine.renderPageOffscreen(visible[1], maxPageW, vpHeight, this.zoom),
+      ]);
+      if (version !== this.renderVersion) return;
+
+      this.pageSpread.dataset.layout = 'spread';
+      this.sheetRight.classList.remove('hidden');
+      this.spineShadow.classList.remove('hidden');
+
+      if (direction === 'next') {
+        // Right leaf (oldRight) lifts and turns to the left, showing newLeft on its back, revealing newRight underneath
+        this.cloneCanvasTo(this.canvasRight, this.flipCanvasFront);
+        this.cloneCanvasTo(nextLeft.canvas, this.flipCanvasBack);
+
+        // Reveal newRight underneath immediately while oldLeft stays on left until leaf lands
+        this.engine.blitToCanvas(nextRight.canvas, this.canvasRight, nextRight.cssWidth, nextRight.cssHeight);
+
+        this.flipLeaf.className = 'flip-leaf hinge-left';
+        this.flipUnderShadow.className = 'flip-under-shadow side-right';
+        this.flipLayer.classList.remove('hidden');
+        void this.flipLeaf.offsetWidth; // Force reflow so animation starts cleanly
+        this.flipLeaf.classList.add('anim-next');
+        this.flipUnderShadow.classList.add('anim-shadow');
+
+        this.finishFlipCallback = () => {
+          this.engine.blitToCanvas(nextLeft.canvas, this.canvasLeft, nextLeft.cssWidth, nextLeft.cssHeight);
+        };
+      } else {
+        // Left leaf (oldLeft) lifts and turns to the right, showing newRight on its back, revealing newLeft underneath
+        this.cloneCanvasTo(this.canvasLeft, this.flipCanvasFront);
+        this.cloneCanvasTo(nextRight.canvas, this.flipCanvasBack);
+
+        // Reveal newLeft underneath immediately while oldRight stays on right until leaf lands
+        this.engine.blitToCanvas(nextLeft.canvas, this.canvasLeft, nextLeft.cssWidth, nextLeft.cssHeight);
+
+        this.flipLeaf.className = 'flip-leaf hinge-right';
+        this.flipUnderShadow.className = 'flip-under-shadow side-left';
+        this.flipLayer.classList.remove('hidden');
+        void this.flipLeaf.offsetWidth;
+        this.flipLeaf.classList.add('anim-prev');
+        this.flipUnderShadow.classList.add('anim-shadow');
+
+        this.finishFlipCallback = () => {
+          this.engine.blitToCanvas(nextRight.canvas, this.canvasRight, nextRight.cssWidth, nextRight.cssHeight);
+        };
+      }
+
+      this.flipTimer = window.setTimeout(() => {
+        this.finishActiveFlip();
+      }, 570);
+    } else if (canAnimateSingleFlip && direction) {
+      const nextSingle = await this.engine.renderPageOffscreen(visible[0], maxPageW, vpHeight, this.zoom);
+      if (version !== this.renderVersion) return;
+
+      this.pageSpread.dataset.layout = 'single';
+      this.sheetRight.classList.add('hidden');
+      this.spineShadow.classList.add('hidden');
+
+      if (direction === 'next') {
+        this.cloneCanvasTo(this.canvasLeft, this.flipCanvasFront);
+        this.cloneCanvasTo(nextSingle.canvas, this.flipCanvasBack);
+        this.engine.blitToCanvas(nextSingle.canvas, this.canvasLeft, nextSingle.cssWidth, nextSingle.cssHeight);
+
+        this.flipLeaf.className = 'flip-leaf hinge-single';
+        this.flipUnderShadow.className = 'flip-under-shadow side-full';
+        this.flipLayer.classList.remove('hidden');
+        void this.flipLeaf.offsetWidth;
+        this.flipLeaf.classList.add('anim-single-next');
+        this.flipUnderShadow.classList.add('anim-shadow');
+      } else {
+        this.cloneCanvasTo(nextSingle.canvas, this.flipCanvasFront);
+        this.cloneCanvasTo(this.canvasLeft, this.flipCanvasBack);
+
+        this.flipLeaf.className = 'flip-leaf hinge-single';
+        this.flipUnderShadow.className = 'flip-under-shadow side-full';
+        this.flipLayer.classList.remove('hidden');
+        void this.flipLeaf.offsetWidth;
+        this.flipLeaf.classList.add('anim-single-prev');
+        this.flipUnderShadow.classList.add('anim-shadow');
+
+        this.finishFlipCallback = () => {
+          this.engine.blitToCanvas(nextSingle.canvas, this.canvasLeft, nextSingle.cssWidth, nextSingle.cssHeight);
+        };
+      }
+
+      this.flipTimer = window.setTimeout(() => {
+        this.finishActiveFlip();
+      }, 455);
+    } else {
+      // Standard render (initial open, cover-to-spread transition, zoom, or resize)
+      this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
+      this.sheetRight.classList.toggle('hidden', !isTwoPage);
+      this.spineShadow.classList.toggle('hidden', !isTwoPage);
+
+      const tasks: Promise<unknown>[] = [
+        this.engine.renderPageToCanvas(visible[0], this.canvasLeft, maxPageW, vpHeight, this.zoom),
+      ];
+      if (isTwoPage) {
+        tasks.push(
+          this.engine.renderPageToCanvas(visible[1], this.canvasRight, maxPageW, vpHeight, this.zoom)
+        );
+      }
+
+      await Promise.all(tasks);
+      if (version !== this.renderVersion) return;
+
+      if (direction && !reducedMotion && prevVisible.length !== visible.length) {
+        this.pageSpread.classList.remove('opening-cover');
+        void this.pageSpread.offsetWidth;
+        this.pageSpread.classList.add('opening-cover');
+      }
     }
 
-    await Promise.all(tasks);
-    if (version !== this.renderVersion) return;
-
+    this.lastRenderedVisible = visible;
     this.applyPanTransform();
 
     if (this.isXrOpen && this.xrReader) {
-      void this.xrReader.refreshDocumentTexture();
+      void this.xrReader.refreshDocumentTexture(direction);
     }
 
-    // Quietly pre-render adjacent pages for instant turns
+    // Quietly pre-render adjacent pages for instant zero-wait page turns
     const nextAnchor = this.engine.getNextAnchorPage(
       this.currentPage,
       this.settings.layout,
@@ -824,6 +997,10 @@ class FolioApp {
     this.navZonePrev.disabled = atStart;
     this.btnNext.disabled = atEnd;
     this.navZoneNext.disabled = atEnd;
+
+    // Indicate clickable page-turn affordance directly on the book sheets
+    this.sheetLeft.classList.toggle('clickable-turn', visible.length === 2 ? !atStart : total > 1);
+    this.sheetRight.classList.toggle('clickable-turn', visible.length === 2 && !atEnd);
 
     this.zoomReadoutSync();
     this.highlightActiveThumbnails(visible);

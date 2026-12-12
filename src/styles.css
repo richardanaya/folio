@@ -606,21 +606,28 @@ body {
   gap: 0;
   border-radius: 4px;
   box-shadow: var(--sheet-shadow);
+  perspective: 2400px;
+  perspective-origin: 50% 50%;
   transition:
     opacity 0.24s var(--ease-out),
-    transform 0.24s var(--ease-out);
+    transform 0.28s var(--ease-out);
   will-change: transform, opacity;
   background: transparent;
 }
 
-.page-spread.turning-next {
-  opacity: 0.72;
-  transform: translateX(-10px);
+.page-spread.opening-cover {
+  animation: bookOpen 0.52s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.page-spread.turning-prev {
-  opacity: 0.72;
-  transform: translateX(10px);
+@keyframes bookOpen {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.975) rotateY(-8deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotateY(0deg);
+  }
 }
 
 .page-sheet {
@@ -630,6 +637,10 @@ body {
   overflow: hidden;
   background: #ffffff;
   border-radius: 3px;
+}
+
+.page-sheet.clickable-turn {
+  cursor: pointer;
 }
 
 .page-spread[data-layout='spread'] #sheet-left {
@@ -643,6 +654,250 @@ body {
 .page-sheet canvas {
   display: block;
   transition: filter 0.35s ease;
+}
+
+/* Subtle tactile paper-edge hover invitation */
+.page-curl-hint {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 36px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.28s var(--ease-out);
+  z-index: 3;
+}
+
+.page-curl-left {
+  left: 0;
+  background: linear-gradient(to right, rgba(20, 16, 12, 0.085), transparent);
+}
+
+.page-curl-right {
+  right: 0;
+  background: linear-gradient(to left, rgba(20, 16, 12, 0.085), transparent);
+}
+
+.page-sheet.clickable-turn:hover .page-curl-hint {
+  opacity: 1;
+}
+
+[data-paper='midnight'] .page-curl-left {
+  background: linear-gradient(to right, rgba(255, 240, 215, 0.09), transparent);
+}
+
+[data-paper='midnight'] .page-curl-right {
+  background: linear-gradient(to left, rgba(255, 240, 215, 0.09), transparent);
+}
+
+/* 3D Perspective Physical Page-Turn Leaf */
+.flip-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  perspective: 2400px;
+  perspective-origin: 50% 50%;
+}
+
+.flip-under-shadow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.flip-under-shadow.side-right {
+  right: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.08) 45%, transparent);
+}
+
+.flip-under-shadow.side-left {
+  left: 0;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.08) 45%, transparent);
+}
+
+.flip-under-shadow.side-full {
+  left: 0;
+  width: 100%;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.28), transparent 60%);
+}
+
+.flip-leaf {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.flip-leaf.hinge-left {
+  right: 0;
+  transform-origin: left center;
+}
+
+.flip-leaf.hinge-right {
+  left: 0;
+  transform-origin: right center;
+}
+
+.flip-leaf.hinge-single {
+  left: 0;
+  width: 100%;
+  transform-origin: left center;
+}
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.26);
+}
+
+[data-paper='midnight'] .flip-face {
+  background: #171513;
+}
+
+.flip-face canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+[data-paper='warm'] .flip-face canvas {
+  filter: sepia(17%) brightness(97%) contrast(98%);
+}
+
+[data-paper='midnight'] .flip-face canvas {
+  filter: invert(90%) hue-rotate(180deg) sepia(12%) brightness(95%) contrast(96%);
+}
+
+.flip-face-back {
+  transform: rotateY(180deg);
+}
+
+.flip-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    to right,
+    rgba(0, 0, 0, 0.14) 0%,
+    rgba(255, 252, 245, 0.16) 18%,
+    rgba(255, 255, 255, 0) 55%,
+    rgba(0, 0, 0, 0.08) 100%
+  );
+  opacity: 0;
+}
+
+/* Forward turn: right page lifts & turns over to the left */
+.flip-leaf.anim-next {
+  animation: turnLeafNext 0.56s cubic-bezier(0.32, 0.08, 0.22, 1) forwards;
+}
+
+.flip-leaf.anim-next .flip-sheen {
+  animation: sheenPulse 0.56s ease-in-out forwards;
+}
+
+.flip-under-shadow.anim-shadow {
+  animation: underShadowFade 0.56s cubic-bezier(0.32, 0.08, 0.22, 1) forwards;
+}
+
+@keyframes turnLeafNext {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(-180deg);
+  }
+}
+
+/* Backward turn: left page lifts & turns over to the right */
+.flip-leaf.anim-prev {
+  animation: turnLeafPrev 0.56s cubic-bezier(0.32, 0.08, 0.22, 1) forwards;
+}
+
+.flip-leaf.anim-prev .flip-sheen {
+  animation: sheenPulse 0.56s ease-in-out forwards;
+}
+
+@keyframes turnLeafPrev {
+  0% {
+    transform: rotateY(0deg);
+  }
+  100% {
+    transform: rotateY(180deg);
+  }
+}
+
+/* Single-page mode graceful leaf lift */
+.flip-leaf.anim-single-next {
+  animation: turnSingleNext 0.44s cubic-bezier(0.32, 0.08, 0.22, 1) forwards;
+}
+
+.flip-leaf.anim-single-prev {
+  animation: turnSinglePrev 0.44s cubic-bezier(0.32, 0.08, 0.22, 1) forwards;
+}
+
+@keyframes turnSingleNext {
+  0% {
+    transform: rotateY(0deg);
+    opacity: 1;
+  }
+  70% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: rotateY(-102deg);
+    opacity: 0;
+  }
+}
+
+@keyframes turnSinglePrev {
+  0% {
+    transform: rotateY(-98deg);
+    opacity: 0;
+  }
+  30% {
+    opacity: 0.92;
+  }
+  100% {
+    transform: rotateY(0deg);
+    opacity: 1;
+  }
+}
+
+@keyframes sheenPulse {
+  0% {
+    opacity: 0;
+  }
+  42% {
+    opacity: 0.9;
+  }
+  58% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes underShadowFade {
+  0% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 /* Paper Finishes */

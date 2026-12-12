@@ -174,6 +174,74 @@ export class PdfEngine {
   }
 
   /**
+   * Renders a single page crisply to a cached offscreen canvas (HiDPI) without
+   * touching any visible DOM canvas yet—ideal for double-buffered 3D page turns.
+   */
+  public async renderPageOffscreen(
+    pageNumber: number,
+    maxCssWidth: number,
+    maxCssHeight: number,
+    zoom = 1
+  ): Promise<{ canvas: HTMLCanvasElement; cssWidth: number; cssHeight: number }> {
+    const page = await this.getPage(pageNumber);
+    const baseViewport = page.getViewport({ scale: 1 });
+
+    const fitScale = Math.min(
+      maxCssWidth / baseViewport.width,
+      maxCssHeight / baseViewport.height
+    );
+    const cssScale = Math.max(0.15, fitScale * zoom);
+    const cssWidth = Math.round(baseViewport.width * cssScale);
+    const cssHeight = Math.round(baseViewport.height * cssScale);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+    const pixelHeight = Math.max(1, Math.round(cssHeight * dpr));
+
+    const cacheKey = `${pageNumber}@${pixelWidth}x${pixelHeight}`;
+    const hit = this.renderCache.get(cacheKey);
+    if (hit) {
+      this.renderCache.delete(cacheKey);
+      this.renderCache.set(cacheKey, hit);
+      return { canvas: hit.canvas, cssWidth, cssHeight };
+    }
+
+    const offscreen = document.createElement('canvas');
+    offscreen.width = pixelWidth;
+    offscreen.height = pixelHeight;
+    const ctx = offscreen.getContext('2d', { alpha: false });
+    if (!ctx) throw new Error('Could not obtain 2D canvas context');
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, pixelWidth, pixelHeight);
+
+    const renderViewport = page.getViewport({ scale: cssScale * dpr });
+    await page.render({
+      canvasContext: ctx,
+      viewport: renderViewport,
+      canvas: offscreen,
+    }).promise;
+
+    this.storeInCache(cacheKey, {
+      canvas: offscreen,
+      width: pixelWidth,
+      height: pixelHeight,
+      key: cacheKey,
+    });
+
+    return { canvas: offscreen, cssWidth, cssHeight };
+  }
+
+  public blitToCanvas(
+    source: HTMLCanvasElement,
+    target: HTMLCanvasElement,
+    cssWidth: number,
+    cssHeight: number
+  ): void {
+    this.blitCanvas(source, target, cssWidth, cssHeight);
+  }
+
+  /**
    * Renders a single page crisply onto a target canvas using an offscreen buffer
    * so the visible canvas never flickers blank during page turns or zooms.
    */
@@ -346,6 +414,46 @@ export class PdfEngine {
     }).promise;
 
     return canvas;
+  }
+
+  /**
+   * Renders a single high-resolution page canvas with paper finish applied,
+   * used for individual leaves during 3D WebXR page turns.
+   */
+  public async renderSingleSpatialPage(
+    pageNumber: number,
+    paperFinish: PaperFinish,
+    maxPageHeightPx = 1536
+  ): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
+    const page = await this.getPage(pageNumber);
+    const base = page.getViewport({ scale: 1 });
+    const scale = Math.min(maxPageHeightPx / base.height, 2.5);
+    const vp = page.getViewport({ scale });
+
+    const raw = document.createElement('canvas');
+    raw.width = Math.max(1, Math.round(vp.width));
+    raw.height = Math.max(1, Math.round(vp.height));
+    const rctx = raw.getContext('2d', { alpha: false });
+    if (rctx) {
+      rctx.fillStyle = '#ffffff';
+      rctx.fillRect(0, 0, raw.width, raw.height);
+      await page.render({ canvasContext: rctx, viewport: vp, canvas: raw }).promise;
+    }
+
+    if (paperFinish === 'original') {
+      return { canvas: raw, aspect: raw.width / raw.height };
+    }
+
+    const styled = document.createElement('canvas');
+    styled.width = raw.width;
+    styled.height = raw.height;
+    const sctx = styled.getContext('2d', { alpha: false });
+    if (sctx) {
+      this.applyCanvasFilter(sctx, paperFinish);
+      sctx.drawImage(raw, 0, 0);
+      sctx.filter = 'none';
+    }
+    return { canvas: styled, aspect: styled.width / styled.height };
   }
 
   /**

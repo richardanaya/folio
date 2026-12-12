@@ -47,6 +47,20 @@ export class SpatialXrReader {
   private pageMaterial: THREE.MeshBasicMaterial;
   private backingMesh: THREE.Mesh;
   private pageTexture: THREE.CanvasTexture | null = null;
+  private lastSpatialPages: number[] = [];
+
+  // 3D physical turning leaf for WebXR page flips
+  private flipPivot = new THREE.Group();
+  private flipFrontMesh: THREE.Mesh | null = null;
+  private flipBackMesh: THREE.Mesh | null = null;
+  private flipFrontTex: THREE.CanvasTexture | null = null;
+  private flipBackTex: THREE.CanvasTexture | null = null;
+  private flipAnim: {
+    direction: 'next' | 'prev';
+    elapsed: number;
+    duration: number;
+    onComplete: () => void;
+  } | null = null;
 
   private dockGroup = new THREE.Group();
   private dockBarMesh: THREE.Mesh | null = null;
@@ -143,6 +157,10 @@ export class SpatialXrReader {
       backingMat
     );
     this.folioRig.add(this.backingMesh);
+
+    // 3D hinged turning leaf sitting at the center book spine
+    this.flipPivot.visible = false;
+    this.folioRig.add(this.flipPivot);
 
     // Build Floating Ergonomic Spatial Control Dock below the page
     this.buildSpatialDock();
@@ -263,10 +281,53 @@ export class SpatialXrReader {
     await this.renderer.xr.setSession(session);
   }
 
-  public async refreshDocumentTexture(): Promise<void> {
+  public async refreshDocumentTexture(direction?: 'next' | 'prev'): Promise<void> {
     const token = ++this.renderToken;
     const state = this.callbacks.getState();
     if (state.visiblePages.length === 0) return;
+
+    this.completeFlipAnimation();
+
+    const prevPages = [...this.lastSpatialPages];
+    const canFlip3D =
+      Boolean(direction) &&
+      prevPages.length === 2 &&
+      state.visiblePages.length === 2 &&
+      prevPages[0] !== state.visiblePages[0];
+
+    if (canFlip3D && direction) {
+      // Render composite for under-book + individual textures for the 3D turning leaf
+      const frontPageNum = direction === 'next' ? prevPages[1] : prevPages[0];
+      const backPageNum = direction === 'next' ? state.visiblePages[0] : state.visiblePages[1];
+      const underPages =
+        direction === 'next'
+          ? [prevPages[0], state.visiblePages[1]]
+          : [state.visiblePages[0], prevPages[1]];
+
+      const [underComp, finalComp, frontLeaf, backLeaf] = await Promise.all([
+        this.engine.renderSpatialTextureCanvas(underPages, state.paperFinish, 1920),
+        this.engine.renderSpatialTextureCanvas(state.visiblePages, state.paperFinish, 1920),
+        this.engine.renderSingleSpatialPage(frontPageNum, state.paperFinish, 1400),
+        this.engine.renderSingleSpatialPage(backPageNum, state.paperFinish, 1400),
+      ]);
+
+      if (token !== this.renderToken) return;
+
+      this.applyCompositeCanvas(underComp.canvas, underComp.aspect);
+      this.startFlipLeafAnimation(
+        direction,
+        frontLeaf.canvas,
+        backLeaf.canvas,
+        () => {
+          if (token !== this.renderToken) return;
+          this.applyCompositeCanvas(finalComp.canvas, finalComp.aspect);
+        }
+      );
+
+      this.lastSpatialPages = [...state.visiblePages];
+      this.updateDockVisuals();
+      return;
+    }
 
     const { canvas, aspect } = await this.engine.renderSpatialTextureCanvas(
       state.visiblePages,
@@ -276,6 +337,12 @@ export class SpatialXrReader {
 
     if (token !== this.renderToken) return;
 
+    this.applyCompositeCanvas(canvas, aspect);
+    this.lastSpatialPages = [...state.visiblePages];
+    this.updateDockVisuals();
+  }
+
+  private applyCompositeCanvas(canvas: HTMLCanvasElement, aspect: number): void {
     const newTexture = new THREE.CanvasTexture(canvas);
     newTexture.colorSpace = THREE.SRGBColorSpace;
     newTexture.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
@@ -293,8 +360,87 @@ export class SpatialXrReader {
       this.currentAspect = aspect;
       this.rebuildPageGeometry();
     }
+  }
 
-    this.updateDockVisuals();
+  private startFlipLeafAnimation(
+    direction: 'next' | 'prev',
+    frontCanvas: HTMLCanvasElement,
+    backCanvas: HTMLCanvasElement,
+    onComplete: () => void
+  ): void {
+    this.clearFlipLeafMeshes();
+
+    const height = this.currentAspect > 1.15 ? this.folioHeight * 0.88 : this.folioHeight;
+    const halfW = (height * this.currentAspect) / 2;
+
+    const frontTex = new THREE.CanvasTexture(frontCanvas);
+    frontTex.colorSpace = THREE.SRGBColorSpace;
+    frontTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.flipFrontTex = frontTex;
+
+    const backTex = new THREE.CanvasTexture(backCanvas);
+    backTex.colorSpace = THREE.SRGBColorSpace;
+    backTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.flipBackTex = backTex;
+
+    const frontGeo = new THREE.PlaneGeometry(halfW, height, 12, 1);
+    const backGeo = new THREE.PlaneGeometry(halfW, height, 12, 1);
+
+    // Position hinge right at spine (x = 0)
+    const offsetX = direction === 'next' ? halfW / 2 : -halfW / 2;
+    frontGeo.translate(offsetX, 0, 0.002);
+    backGeo.rotateY(Math.PI);
+    backGeo.translate(offsetX, 0, -0.002);
+
+    const frontMat = new THREE.MeshBasicMaterial({ map: frontTex, side: THREE.FrontSide });
+    const backMat = new THREE.MeshBasicMaterial({ map: backTex, side: THREE.FrontSide });
+
+    this.flipFrontMesh = new THREE.Mesh(frontGeo, frontMat);
+    this.flipBackMesh = new THREE.Mesh(backGeo, backMat);
+
+    this.flipPivot.clear();
+    this.flipPivot.add(this.flipFrontMesh, this.flipBackMesh);
+    this.flipPivot.position.set(0, 0, 0.012);
+    this.flipPivot.rotation.set(0, 0, 0);
+    this.flipPivot.visible = true;
+
+    this.flipAnim = {
+      direction,
+      elapsed: 0,
+      duration: 0.56,
+      onComplete,
+    };
+  }
+
+  private clearFlipLeafMeshes(): void {
+    if (this.flipFrontMesh) {
+      this.flipFrontMesh.geometry.dispose();
+      (this.flipFrontMesh.material as THREE.Material).dispose();
+      this.flipFrontMesh = null;
+    }
+    if (this.flipBackMesh) {
+      this.flipBackMesh.geometry.dispose();
+      (this.flipBackMesh.material as THREE.Material).dispose();
+      this.flipBackMesh = null;
+    }
+    if (this.flipFrontTex) {
+      this.flipFrontTex.dispose();
+      this.flipFrontTex = null;
+    }
+    if (this.flipBackTex) {
+      this.flipBackTex.dispose();
+      this.flipBackTex = null;
+    }
+    this.flipPivot.clear();
+    this.flipPivot.visible = false;
+  }
+
+  private completeFlipAnimation(): void {
+    if (!this.flipAnim) return;
+    const cb = this.flipAnim.onComplete;
+    this.flipAnim = null;
+    this.clearFlipLeafMeshes();
+    cb();
   }
 
   public dispose(): void {
@@ -821,11 +967,11 @@ export class SpatialXrReader {
       return;
     }
 
-    // Clicking left or right side of the floating page turns pages!
+    // Clicking left or right half of the floating book turns pages directly!
     if (first.object === this.pageMesh && first.uv) {
-      if (first.uv.x < 0.36) {
+      if (first.uv.x < 0.5) {
         void this.callbacks.onPrevPage();
-      } else if (first.uv.x > 0.64) {
+      } else {
         void this.callbacks.onNextPage();
       }
     }
@@ -911,8 +1057,7 @@ export class SpatialXrReader {
       } else {
         this.reticle.visible = false;
         this.renderer.domElement.style.cursor =
-          nextHovered ||
-          (hit.object === this.pageMesh && hit.uv && (hit.uv.x < 0.36 || hit.uv.x > 0.64))
+          nextHovered || hit.object === this.pageMesh
             ? 'pointer'
             : this.isDragging
               ? 'grabbing'
@@ -961,6 +1106,24 @@ export class SpatialXrReader {
     if (this.dustPoints && this.environmentGroup.visible) {
       this.dustPoints.rotation.y = t * 0.016;
       this.dustPoints.position.y = Math.sin(t * 0.35) * 0.05;
+    }
+
+    // Animate 3D physical turning leaf when flipping pages in WebXR
+    if (this.flipAnim) {
+      this.flipAnim.elapsed += dt;
+      const rawT = Math.min(1, this.flipAnim.elapsed / this.flipAnim.duration);
+      // Smooth editorial ease-in-out
+      const eased =
+        rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      const angle =
+        this.flipAnim.direction === 'next' ? -Math.PI * eased : Math.PI * eased;
+      this.flipPivot.rotation.y = angle;
+      // Subtle organic lift off the book surface mid-turn
+      this.flipPivot.position.z = 0.014 + Math.sin(rawT * Math.PI) * 0.032;
+
+      if (rawT >= 1) {
+        this.completeFlipAnimation();
+      }
     }
 
     if (this.renderer.xr.isPresenting) {

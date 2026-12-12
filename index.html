@@ -292,13 +292,30 @@
           </span>
         </button>
 
-        <div id="page-spread" class="page-spread" data-layout="single">
+        <div id="page-spread" class="page-spread" data-layout="spread">
           <div id="sheet-left" class="page-sheet">
             <canvas id="canvas-left"></canvas>
+            <div class="page-curl-hint page-curl-left" aria-hidden="true"></div>
           </div>
           <div id="spine-shadow" class="spine-shadow hidden" aria-hidden="true"></div>
           <div id="sheet-right" class="page-sheet hidden">
             <canvas id="canvas-right"></canvas>
+            <div class="page-curl-hint page-curl-right" aria-hidden="true"></div>
+          </div>
+
+          <!-- Dynamic 3D Book Page-Flip Leaf Layer -->
+          <div id="flip-layer" class="flip-layer hidden" aria-hidden="true">
+            <div id="flip-under-shadow" class="flip-under-shadow"></div>
+            <div id="flip-leaf" class="flip-leaf">
+              <div class="flip-face flip-face-front">
+                <canvas id="flip-canvas-front"></canvas>
+                <div class="flip-sheen"></div>
+              </div>
+              <div class="flip-face flip-face-back">
+                <canvas id="flip-canvas-back"></canvas>
+                <div class="flip-sheen"></div>
+              </div>
+            </div>
           </div>
         </div>
 
