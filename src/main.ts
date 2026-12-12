@@ -1,0 +1,1205 @@
+import './styles.css';
+import { PdfEngine } from './pdfEngine';
+import { generateSamplePdf } from './samplePdf';
+import { SpatialXrReader } from './xrReader';
+import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, PaperFinish, ReaderSettings } from './types';
+
+const SETTINGS_KEY = 'folio.settings.v1';
+const POSITIONS_KEY = 'folio.positions.v1';
+
+class FolioApp {
+  private engine = new PdfEngine();
+  private xrReader: SpatialXrReader | null = null;
+
+  private meta: DocumentMeta | null = null;
+  private currentPage = 1;
+  private zoom = 1;
+  private panX = 0;
+  private panY = 0;
+  private isXrOpen = false;
+
+  private settings: ReaderSettings = {
+    atmosphere: 'nocturne',
+    paperFinish: 'original',
+    layout: 'single',
+    separateCover: true,
+  };
+
+  // DOM references
+  private fileInput = document.getElementById('file-input') as HTMLInputElement;
+  private landing = document.getElementById('landing') as HTMLElement;
+  private dropFolio = document.getElementById('drop-folio') as HTMLButtonElement;
+  private btnSample = document.getElementById('btn-sample') as HTMLButtonElement;
+  private dragOverlay = document.getElementById('drag-overlay') as HTMLElement;
+
+  private reader = document.getElementById('reader') as HTMLElement;
+  private stageViewport = document.getElementById('stage-viewport') as HTMLElement;
+  private pageSpread = document.getElementById('page-spread') as HTMLElement;
+  private sheetLeft = document.getElementById('sheet-left') as HTMLElement;
+  private sheetRight = document.getElementById('sheet-right') as HTMLElement;
+  private spineShadow = document.getElementById('spine-shadow') as HTMLElement;
+  private canvasLeft = document.getElementById('canvas-left') as HTMLCanvasElement;
+  private canvasRight = document.getElementById('canvas-right') as HTMLCanvasElement;
+
+  private docTitle = document.getElementById('doc-title') as HTMLElement;
+  private btnCloseDoc = document.getElementById('btn-close-doc') as HTMLButtonElement;
+  private btnDrawer = document.getElementById('btn-drawer') as HTMLButtonElement;
+  private btnAppearance = document.getElementById('btn-appearance') as HTMLButtonElement;
+  private btnEnterXr = document.getElementById('btn-enter-xr') as HTMLButtonElement;
+  private btnFullscreen = document.getElementById('btn-fullscreen') as HTMLButtonElement;
+  private btnShortcuts = document.getElementById('btn-shortcuts') as HTMLButtonElement;
+
+  private navZonePrev = document.getElementById('nav-zone-prev') as HTMLButtonElement;
+  private navZoneNext = document.getElementById('nav-zone-next') as HTMLButtonElement;
+  private btnPrev = document.getElementById('btn-prev') as HTMLButtonElement;
+  private btnNext = document.getElementById('btn-next') as HTMLButtonElement;
+  private btnSpread = document.getElementById('btn-spread') as HTMLButtonElement;
+  private btnZoomOut = document.getElementById('btn-zoom-out') as HTMLButtonElement;
+  private btnZoomReset = document.getElementById('btn-zoom-reset') as HTMLButtonElement;
+  private btnZoomIn = document.getElementById('btn-zoom-in') as HTMLButtonElement;
+
+  private btnPageJump = document.getElementById('btn-page-jump') as HTMLButtonElement;
+  private pageLabel = document.getElementById('page-label') as HTMLElement;
+  private pageTotal = document.getElementById('page-total') as HTMLElement;
+  private pageJumpInput = document.getElementById('page-jump-input') as HTMLInputElement;
+
+  private scrubber = document.getElementById('scrubber') as HTMLElement;
+  private scrubberFill = document.getElementById('scrubber-fill') as HTMLElement;
+  private scrubberTooltip = document.getElementById('scrubber-tooltip') as HTMLElement;
+  private progressHairlineFill = document.getElementById('progress-hairline-fill') as HTMLElement;
+
+  private appearancePopover = document.getElementById('appearance-popover') as HTMLElement;
+  private chkSeparateCover = document.getElementById('chk-separate-cover') as HTMLInputElement;
+
+  private drawerBackdrop = document.getElementById('drawer-backdrop') as HTMLElement;
+  private overviewDrawer = document.getElementById('overview-drawer') as HTMLElement;
+  private btnCloseDrawer = document.getElementById('btn-close-drawer') as HTMLButtonElement;
+  private tabPages = document.getElementById('tab-pages') as HTMLButtonElement;
+  private tabOutline = document.getElementById('tab-outline') as HTMLButtonElement;
+  private drawerPages = document.getElementById('drawer-pages') as HTMLElement;
+  private drawerOutline = document.getElementById('drawer-outline') as HTMLElement;
+
+  private xrStage = document.getElementById('xr-stage') as HTMLElement;
+  private xrCanvasHost = document.getElementById('xr-canvas-host') as HTMLElement;
+  private xrStatusText = document.getElementById('xr-status-text') as HTMLElement;
+  private xrHintText = document.getElementById('xr-hint-text') as HTMLElement;
+  private btnXrVr = document.getElementById('btn-xr-vr') as HTMLButtonElement;
+  private btnXrAr = document.getElementById('btn-xr-ar') as HTMLButtonElement;
+  private btnXrExit = document.getElementById('btn-xr-exit') as HTMLButtonElement;
+
+  private shortcutsModal = document.getElementById('shortcuts-modal') as HTMLElement;
+  private btnCloseShortcuts = document.getElementById('btn-close-shortcuts') as HTMLButtonElement;
+  private toastEl = document.getElementById('toast') as HTMLElement;
+
+  // Interaction timers & state
+  private dragDepth = 0;
+  private hudTimer: number | null = null;
+  private toastTimer: number | null = null;
+  private resizeTimer: number | null = null;
+  private wheelCooldownUntil = 0;
+  private renderVersion = 0;
+  private isHudHovered = false;
+  private isScrubbing = false;
+  private thumbObserver: IntersectionObserver | null = null;
+  private thumbnailsBuiltForDocId: string | null = null;
+
+  // Panning state when zoomed
+  private isPanning = false;
+  private panStartX = 0;
+  private panStartY = 0;
+  private panOriginX = 0;
+  private panOriginY = 0;
+
+  // Touch swipe state
+  private touchStartX = 0;
+  private touchStartY = 0;
+
+  constructor() {
+    this.loadSettings();
+    this.applyAppearance();
+    this.bindEvents();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Settings & Position Persistence
+  // ---------------------------------------------------------------------------
+
+  private loadSettings(): void {
+    try {
+      const raw = localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
+      if (parsed.atmosphere === 'nocturne' || parsed.atmosphere === 'sepia' || parsed.atmosphere === 'ivory') {
+        this.settings.atmosphere = parsed.atmosphere;
+      }
+      if (parsed.paperFinish === 'original' || parsed.paperFinish === 'warm' || parsed.paperFinish === 'midnight') {
+        this.settings.paperFinish = parsed.paperFinish;
+      }
+      if (parsed.layout === 'single' || parsed.layout === 'spread') {
+        this.settings.layout = parsed.layout;
+      }
+      if (typeof parsed.separateCover === 'boolean') {
+        this.settings.separateCover = parsed.separateCover;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+    } catch {
+      // Ignore
+    }
+  }
+
+  private getSavedPage(docId: string): number {
+    try {
+      const raw = localStorage.getItem(POSITIONS_KEY);
+      if (!raw) return 1;
+      const map = JSON.parse(raw) as Record<string, number>;
+      const saved = map[docId];
+      return typeof saved === 'number' && saved >= 1 ? saved : 1;
+    } catch {
+      return 1;
+    }
+  }
+
+  private savePagePosition(docId: string, page: number): void {
+    try {
+      const raw = localStorage.getItem(POSITIONS_KEY);
+      const map: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+      map[docId] = page;
+      const keys = Object.keys(map);
+      if (keys.length > 40) {
+        delete map[keys[0]];
+      }
+      localStorage.setItem(POSITIONS_KEY, JSON.stringify(map));
+    } catch {
+      // Ignore
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Event Wiring
+  // ---------------------------------------------------------------------------
+
+  private bindEvents(): void {
+    // Center folio click & file input
+    this.dropFolio.addEventListener('click', () => {
+      this.fileInput.value = '';
+      this.fileInput.click();
+    });
+
+    this.fileInput.addEventListener('change', () => {
+      const file = this.fileInput.files?.[0];
+      if (file) void this.openFile(file);
+    });
+
+    this.btnSample.addEventListener('click', () => {
+      void this.openSampleMonograph();
+    });
+
+    // Whole-page drag & drop anywhere
+    window.addEventListener('dragenter', (e) => {
+      if (!this.hasFileDrag(e)) return;
+      e.preventDefault();
+      this.dragDepth++;
+      this.dragOverlay.classList.remove('hidden');
+    });
+
+    window.addEventListener('dragover', (e) => {
+      if (!this.hasFileDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    });
+
+    window.addEventListener('dragleave', (e) => {
+      if (!this.hasFileDrag(e)) return;
+      e.preventDefault();
+      this.dragDepth = Math.max(0, this.dragDepth - 1);
+      if (this.dragDepth === 0) {
+        this.dragOverlay.classList.add('hidden');
+      }
+    });
+
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.dragDepth = 0;
+      this.dragOverlay.classList.add('hidden');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) {
+        void this.openFile(file);
+      }
+    });
+
+    // Top HUD controls
+    this.btnCloseDoc.addEventListener('click', () => this.returnToLanding());
+    this.btnDrawer.addEventListener('click', () => this.toggleDrawer());
+    this.btnAppearance.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.toggleAppearancePopover();
+    });
+    this.btnEnterXr.addEventListener('click', () => void this.openXrMode());
+    this.btnFullscreen.addEventListener('click', () => void this.toggleFullscreen());
+    this.btnShortcuts.addEventListener('click', () => this.toggleShortcutsModal(true));
+
+    // Page navigation
+    this.navZonePrev.addEventListener('click', () => void this.prevPage());
+    this.navZoneNext.addEventListener('click', () => void this.nextPage());
+    this.btnPrev.addEventListener('click', () => void this.prevPage());
+    this.btnNext.addEventListener('click', () => void this.nextPage());
+    this.btnSpread.addEventListener('click', () => void this.toggleSpread());
+
+    // Zoom
+    this.btnZoomIn.addEventListener('click', () => void this.setZoom(this.zoom + 0.2));
+    this.btnZoomOut.addEventListener('click', () => void this.setZoom(this.zoom - 0.2));
+    this.btnZoomReset.addEventListener('click', () => void this.setZoom(1));
+
+    // Double-click page stage for quick comfort zoom
+    this.pageSpread.addEventListener('dblclick', () => {
+      void this.setZoom(this.zoom > 1.05 ? 1 : 1.55);
+    });
+
+    // Click-and-drag panning when zoomed in
+    this.stageViewport.addEventListener('pointerdown', (e) => {
+      if (this.zoom <= 1.02) return;
+      if ((e.target as HTMLElement).closest('button')) return;
+      this.isPanning = true;
+      this.panStartX = e.clientX;
+      this.panStartY = e.clientY;
+      this.panOriginX = this.panX;
+      this.panOriginY = this.panY;
+      this.stageViewport.classList.add('is-panning');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (this.meta && !this.isXrOpen) {
+        this.wakeHud();
+      }
+      if (!this.isPanning) return;
+      this.panX = this.panOriginX + (e.clientX - this.panStartX);
+      this.panY = this.panOriginY + (e.clientY - this.panStartY);
+      this.applyPanTransform();
+    });
+
+    window.addEventListener('pointerup', () => {
+      if (this.isPanning) {
+        this.isPanning = false;
+        this.stageViewport.classList.remove('is-panning');
+      }
+      this.isScrubbing = false;
+    });
+
+    // Touch swipe page turning
+    this.stageViewport.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        this.touchStartX = e.touches[0].clientX;
+        this.touchStartY = e.touches[0].clientY;
+        this.wakeHud();
+      },
+      { passive: true }
+    );
+
+    this.stageViewport.addEventListener(
+      'touchend',
+      (e) => {
+        if (this.zoom > 1.05 || e.changedTouches.length !== 1) return;
+        const dx = e.changedTouches[0].clientX - this.touchStartX;
+        const dy = e.changedTouches[0].clientY - this.touchStartY;
+        if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+          if (dx < 0) void this.nextPage();
+          else void this.prevPage();
+        }
+      },
+      { passive: true }
+    );
+
+    // Gentle trackpad/wheel turning when fit-to-screen
+    this.stageViewport.addEventListener(
+      'wheel',
+      (e) => {
+        if (!this.meta || this.isXrOpen) return;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const delta = e.deltaY < 0 ? 0.14 : -0.14;
+          void this.setZoom(this.zoom + delta);
+          return;
+        }
+        if (this.zoom > 1.04) {
+          e.preventDefault();
+          this.panX -= e.deltaX;
+          this.panY -= e.deltaY;
+          this.applyPanTransform();
+          return;
+        }
+        const now = performance.now();
+        if (now < this.wheelCooldownUntil) return;
+        const primary = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (Math.abs(primary) > 22) {
+          this.wheelCooldownUntil = now + 340;
+          if (primary > 0) void this.nextPage();
+          else void this.prevPage();
+        }
+      },
+      { passive: false }
+    );
+
+    // Keep HUD visible while hovering HUD bars
+    for (const hudEl of document.querySelectorAll('.hud')) {
+      hudEl.addEventListener('pointerenter', () => {
+        this.isHudHovered = true;
+        this.clearHudTimer();
+        this.reader.classList.remove('hud-hidden');
+      });
+      hudEl.addEventListener('pointerleave', () => {
+        this.isHudHovered = false;
+        this.scheduleHudHide();
+      });
+    }
+
+    // Page jump input
+    this.btnPageJump.addEventListener('click', () => {
+      if (!this.meta) return;
+      this.btnPageJump.classList.add('hidden');
+      this.pageJumpInput.classList.remove('hidden');
+      this.pageJumpInput.max = String(this.meta.pageCount);
+      this.pageJumpInput.value = String(this.currentPage);
+      this.pageJumpInput.focus();
+      this.pageJumpInput.select();
+    });
+
+    const commitPageJump = () => {
+      const val = parseInt(this.pageJumpInput.value, 10);
+      this.pageJumpInput.classList.add('hidden');
+      this.btnPageJump.classList.remove('hidden');
+      if (!Number.isNaN(val) && this.meta) {
+        const clamped = Math.max(1, Math.min(this.meta.pageCount, val));
+        if (clamped !== this.currentPage) {
+          void this.goToPage(clamped, clamped > this.currentPage ? 'next' : 'prev');
+        }
+      }
+    };
+
+    this.pageJumpInput.addEventListener('blur', commitPageJump);
+    this.pageJumpInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this.pageJumpInput.blur();
+      } else if (e.key === 'Escape') {
+        this.pageJumpInput.classList.add('hidden');
+        this.btnPageJump.classList.remove('hidden');
+      }
+    });
+
+    // Scrubber interactions
+    const pageFromScrubberEvent = (clientX: number): { page: number; ratio: number } => {
+      const rect = this.scrubber.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      const total = this.meta?.pageCount ?? 1;
+      const page = Math.max(1, Math.min(total, Math.round(ratio * (total - 1)) + 1));
+      return { page, ratio };
+    };
+
+    this.scrubber.addEventListener('pointerdown', (e) => {
+      if (!this.meta) return;
+      this.isScrubbing = true;
+      const { page } = pageFromScrubberEvent(e.clientX);
+      void this.goToPage(page);
+    });
+
+    this.scrubber.addEventListener('pointermove', (e) => {
+      if (!this.meta) return;
+      const { page, ratio } = pageFromScrubberEvent(e.clientX);
+      this.scrubberTooltip.textContent = `Page ${page}`;
+      this.scrubberTooltip.style.left = `${ratio * 100}%`;
+      this.scrubberTooltip.classList.remove('hidden');
+      if (this.isScrubbing && page !== this.currentPage) {
+        void this.goToPage(page);
+      }
+    });
+
+    this.scrubber.addEventListener('pointerleave', () => {
+      this.scrubberTooltip.classList.add('hidden');
+    });
+
+    // Atmosphere & Paper Finish buttons (both landing dots and popover buttons)
+    document.querySelectorAll<HTMLElement>('[data-set-atmosphere]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const atmo = btn.dataset.setAtmosphere as Atmosphere;
+        this.settings.atmosphere = atmo;
+        this.applyAppearance();
+        this.saveSettings();
+      });
+    });
+
+    document.querySelectorAll<HTMLElement>('[data-set-paper]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const paper = btn.dataset.setPaper as PaperFinish;
+        this.settings.paperFinish = paper;
+        this.applyAppearance();
+        this.saveSettings();
+        if (this.isXrOpen && this.xrReader) {
+          void this.xrReader.refreshDocumentTexture();
+        }
+      });
+    });
+
+    document.querySelectorAll<HTMLElement>('[data-set-layout]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const layout = btn.dataset.setLayout as LayoutMode;
+        if (this.settings.layout !== layout) {
+          this.settings.layout = layout;
+          this.applyAppearance();
+          this.saveSettings();
+          void this.renderCurrentView();
+        }
+      });
+    });
+
+    this.chkSeparateCover.addEventListener('change', () => {
+      this.settings.separateCover = this.chkSeparateCover.checked;
+      this.saveSettings();
+      void this.renderCurrentView();
+    });
+
+    // Close popover when clicking outside
+    document.addEventListener('click', (e) => {
+      if (
+        !this.appearancePopover.classList.contains('hidden') &&
+        !this.appearancePopover.contains(e.target as Node) &&
+        e.target !== this.btnAppearance
+      ) {
+        this.appearancePopover.classList.add('hidden');
+        this.btnAppearance.classList.remove('active');
+      }
+    });
+
+    // Overview Drawer
+    this.btnCloseDrawer.addEventListener('click', () => this.closeDrawer());
+    this.drawerBackdrop.addEventListener('click', () => this.closeDrawer());
+    this.tabPages.addEventListener('click', () => this.switchDrawerTab('pages'));
+    this.tabOutline.addEventListener('click', () => this.switchDrawerTab('outline'));
+
+    // Shortcuts modal
+    this.btnCloseShortcuts.addEventListener('click', () => this.toggleShortcutsModal(false));
+    this.shortcutsModal.addEventListener('click', (e) => {
+      if (e.target === this.shortcutsModal) this.toggleShortcutsModal(false);
+    });
+
+    // WebXR controls
+    this.btnXrExit.addEventListener('click', () => void this.closeXrMode());
+    this.btnXrVr.addEventListener('click', () => {
+      void this.xrReader?.enterImmersiveSession('immersive-vr');
+    });
+    this.btnXrAr.addEventListener('click', () => {
+      void this.xrReader?.enterImmersiveSession('immersive-ar');
+    });
+
+    // Fullscreen icon sync & crisp re-render on fullscreen change
+    document.addEventListener('fullscreenchange', () => {
+      const isFs = Boolean(document.fullscreenElement);
+      this.btnFullscreen.querySelector('.icon-fs-enter')?.classList.toggle('hidden', isFs);
+      this.btnFullscreen.querySelector('.icon-fs-exit')?.classList.toggle('hidden', !isFs);
+      if (this.meta && !this.isXrOpen) {
+        window.setTimeout(() => void this.renderCurrentView(), 80);
+      }
+    });
+
+    // Window resize
+    window.addEventListener('resize', () => {
+      if (!this.meta || this.isXrOpen) return;
+      if (this.resizeTimer) window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        void this.renderCurrentView();
+      }, 120);
+    });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => this.handleKeyDown(e));
+  }
+
+  private hasFileDrag(e: DragEvent): boolean {
+    return Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    const activeTag = (document.activeElement?.tagName ?? '').toLowerCase();
+    if (activeTag === 'input' || activeTag === 'textarea') return;
+
+    if (e.key === 'Escape') {
+      if (!this.shortcutsModal.classList.contains('hidden')) {
+        this.toggleShortcutsModal(false);
+        return;
+      }
+      if (!this.overviewDrawer.classList.contains('hidden')) {
+        this.closeDrawer();
+        return;
+      }
+      if (!this.appearancePopover.classList.contains('hidden')) {
+        this.appearancePopover.classList.add('hidden');
+        this.btnAppearance.classList.remove('active');
+        return;
+      }
+      if (this.isXrOpen) {
+        void this.closeXrMode();
+        return;
+      }
+    }
+
+    if (!this.meta) return;
+
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'PageDown':
+      case 'j':
+      case 'J':
+        e.preventDefault();
+        void this.nextPage();
+        break;
+      case ' ':
+        e.preventDefault();
+        if (e.shiftKey) void this.prevPage();
+        else void this.nextPage();
+        break;
+      case 'ArrowLeft':
+      case 'PageUp':
+      case 'k':
+      case 'K':
+        e.preventDefault();
+        void this.prevPage();
+        break;
+      case 'Home':
+        e.preventDefault();
+        void this.goToPage(1, 'prev');
+        break;
+      case 'End':
+        e.preventDefault();
+        void this.goToPage(this.meta.pageCount, 'next');
+        break;
+      case 'f':
+      case 'F':
+        e.preventDefault();
+        void this.toggleFullscreen();
+        break;
+      case 's':
+      case 'S':
+        e.preventDefault();
+        void this.toggleSpread();
+        break;
+      case 'g':
+      case 'G':
+        e.preventDefault();
+        if (!this.isXrOpen) this.toggleDrawer();
+        break;
+      case 't':
+      case 'T':
+        e.preventDefault();
+        if (this.isXrOpen) {
+          void this.cyclePaperFinish();
+        } else {
+          this.toggleAppearancePopover();
+        }
+        break;
+      case 'x':
+      case 'X':
+        e.preventDefault();
+        if (this.isXrOpen) void this.closeXrMode();
+        else void this.openXrMode();
+        break;
+      case 'o':
+      case 'O':
+        e.preventDefault();
+        this.fileInput.value = '';
+        this.fileInput.click();
+        break;
+      case '+':
+      case '=':
+        e.preventDefault();
+        if (!this.isXrOpen) void this.setZoom(this.zoom + 0.2);
+        break;
+      case '-':
+      case '_':
+        e.preventDefault();
+        if (!this.isXrOpen) void this.setZoom(this.zoom - 0.2);
+        break;
+      case '0':
+        e.preventDefault();
+        if (!this.isXrOpen) void this.setZoom(1);
+        break;
+      case '?':
+        e.preventDefault();
+        this.toggleShortcutsModal(this.shortcutsModal.classList.contains('hidden'));
+        break;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Document Loading
+  // ---------------------------------------------------------------------------
+
+  private async openFile(file: File): Promise<void> {
+    if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
+      this.showToast('Please choose a PDF document');
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      await this.loadPdfBytes(new Uint8Array(buffer), file.name);
+    } catch (err) {
+      console.error('Failed to open PDF:', err);
+      this.showToast('Could not open that PDF — it may be corrupted or encrypted.');
+    }
+  }
+
+  private async openSampleMonograph(): Promise<void> {
+    try {
+      const bytes = generateSamplePdf();
+      await this.loadPdfBytes(bytes, 'On Quiet Reading.pdf');
+    } catch (err) {
+      console.error('Failed to open sample PDF:', err);
+      this.showToast('Unable to open sample document.');
+    }
+  }
+
+  private async loadPdfBytes(bytes: Uint8Array, fileName: string): Promise<void> {
+    if (this.isXrOpen) {
+      await this.closeXrMode();
+    }
+
+    const meta = await this.engine.loadFromArrayBuffer(bytes, fileName);
+    this.meta = meta;
+    this.zoom = 1;
+    this.panX = 0;
+    this.panY = 0;
+    this.thumbnailsBuiltForDocId = null;
+
+    const savedPage = this.getSavedPage(meta.id);
+    this.currentPage = Math.max(1, Math.min(meta.pageCount, savedPage));
+
+    this.docTitle.textContent = meta.title;
+    this.pageTotal.textContent = String(meta.pageCount);
+    document.title = `${meta.title} — Folio`;
+
+    this.landing.classList.add('hidden');
+    this.reader.classList.remove('hidden');
+    this.closeDrawer();
+    this.appearancePopover.classList.add('hidden');
+    this.btnAppearance.classList.remove('active');
+
+    this.buildOutlineList(meta.outline);
+    await this.renderCurrentView();
+    this.wakeHud();
+
+    if (savedPage > 1) {
+      this.showToast(`Resumed at page ${savedPage}`);
+    }
+  }
+
+  private returnToLanding(): void {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    }
+    this.closeDrawer();
+    this.appearancePopover.classList.add('hidden');
+    this.btnAppearance.classList.remove('active');
+    this.reader.classList.add('hidden');
+    this.landing.classList.remove('hidden');
+    document.title = 'Folio — Beautiful PDF Reader';
+    this.clearHudTimer();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering & Navigation
+  // ---------------------------------------------------------------------------
+
+  private async renderCurrentView(direction?: 'next' | 'prev'): Promise<void> {
+    if (!this.meta) return;
+    const version = ++this.renderVersion;
+
+    const visible = this.engine.getVisiblePages(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    if (visible.length === 0) return;
+
+    this.currentPage = visible[0];
+    this.savePagePosition(this.meta.id, this.currentPage);
+    this.updateChromeState(visible);
+
+    if (direction) {
+      const cls = direction === 'next' ? 'turning-next' : 'turning-prev';
+      this.pageSpread.classList.add(cls);
+      window.setTimeout(() => this.pageSpread.classList.remove(cls), 170);
+    }
+
+    const isTwoPage = visible.length === 2;
+    this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
+    this.sheetRight.classList.toggle('hidden', !isTwoPage);
+    this.spineShadow.classList.toggle('hidden', !isTwoPage);
+
+    const vpWidth = Math.max(240, this.stageViewport.clientWidth - (document.fullscreenElement ? 36 : 84));
+    const vpHeight = Math.max(260, this.stageViewport.clientHeight - (document.fullscreenElement ? 28 : 76));
+    const maxPageW = isTwoPage ? Math.floor(vpWidth / 2) : vpWidth;
+
+    const tasks: Promise<unknown>[] = [
+      this.engine.renderPageToCanvas(visible[0], this.canvasLeft, maxPageW, vpHeight, this.zoom),
+    ];
+    if (isTwoPage) {
+      tasks.push(
+        this.engine.renderPageToCanvas(visible[1], this.canvasRight, maxPageW, vpHeight, this.zoom)
+      );
+    }
+
+    await Promise.all(tasks);
+    if (version !== this.renderVersion) return;
+
+    this.applyPanTransform();
+
+    if (this.isXrOpen && this.xrReader) {
+      void this.xrReader.refreshDocumentTexture();
+    }
+
+    // Quietly pre-render adjacent pages for instant turns
+    const nextAnchor = this.engine.getNextAnchorPage(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    const prevAnchor = this.engine.getPrevAnchorPage(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+
+    const prefetchTargets = new Set<number>([
+      ...this.engine.getVisiblePages(nextAnchor, this.settings.layout, this.settings.separateCover),
+      ...this.engine.getVisiblePages(prevAnchor, this.settings.layout, this.settings.separateCover),
+    ]);
+    for (const p of visible) prefetchTargets.delete(p);
+
+    window.setTimeout(() => {
+      if (version !== this.renderVersion) return;
+      for (const p of prefetchTargets) {
+        void this.engine.prefetchPage(p, maxPageW, vpHeight, this.zoom);
+      }
+    }, 90);
+  }
+
+  private updateChromeState(visible: number[]): void {
+    const total = this.meta?.pageCount ?? 1;
+    const first = visible[0] ?? 1;
+    const last = visible[visible.length - 1] ?? first;
+
+    this.pageLabel.textContent = visible.length === 2 ? `${first}–${last}` : String(first);
+    this.pageTotal.textContent = String(total);
+
+    const progress = total <= 1 ? 100 : ((last - 1) / (total - 1)) * 100;
+    this.scrubberFill.style.width = `${progress}%`;
+    this.progressHairlineFill.style.width = `${progress}%`;
+
+    const atStart = first <= 1;
+    const atEnd = last >= total;
+    this.btnPrev.disabled = atStart;
+    this.navZonePrev.disabled = atStart;
+    this.btnNext.disabled = atEnd;
+    this.navZoneNext.disabled = atEnd;
+
+    this.zoomReadoutSync();
+    this.highlightActiveThumbnails(visible);
+  }
+
+  private zoomReadoutSync(): void {
+    this.btnZoomReset.textContent = `${Math.round(this.zoom * 100)}%`;
+    this.stageViewport.classList.toggle('is-zoomed', this.zoom > 1.02);
+  }
+
+  private applyPanTransform(): void {
+    if (this.zoom <= 1.02) {
+      this.panX = 0;
+      this.panY = 0;
+      this.pageSpread.style.transform = '';
+    } else {
+      this.pageSpread.style.transform = `translate3d(${this.panX}px, ${this.panY}px, 0)`;
+    }
+  }
+
+  private async nextPage(): Promise<void> {
+    if (!this.meta) return;
+    const next = this.engine.getNextAnchorPage(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    const currentVisible = this.engine.getVisiblePages(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    if (next === this.currentPage || currentVisible[currentVisible.length - 1] >= this.meta.pageCount) {
+      return;
+    }
+    this.currentPage = next;
+    await this.renderCurrentView('next');
+  }
+
+  private async prevPage(): Promise<void> {
+    if (!this.meta) return;
+    const prev = this.engine.getPrevAnchorPage(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    if (prev === this.currentPage && this.currentPage === 1) return;
+    this.currentPage = prev;
+    await this.renderCurrentView('prev');
+  }
+
+  private async goToPage(page: number, direction?: 'next' | 'prev'): Promise<void> {
+    if (!this.meta) return;
+    this.currentPage = Math.max(1, Math.min(this.meta.pageCount, page));
+    await this.renderCurrentView(direction);
+  }
+
+  private async setZoom(nextZoom: number): Promise<void> {
+    const clamped = Math.round(Math.max(0.5, Math.min(3.0, nextZoom)) * 100) / 100;
+    if (clamped === this.zoom) return;
+    this.zoom = clamped;
+    if (this.zoom <= 1.02) {
+      this.panX = 0;
+      this.panY = 0;
+    }
+    await this.renderCurrentView();
+  }
+
+  private async toggleSpread(): Promise<void> {
+    this.settings.layout = this.settings.layout === 'single' ? 'spread' : 'single';
+    this.applyAppearance();
+    this.saveSettings();
+    await this.renderCurrentView();
+    this.showToast(this.settings.layout === 'spread' ? 'Book spread' : 'Single page');
+  }
+
+  private async cyclePaperFinish(): Promise<void> {
+    const order: PaperFinish[] = ['original', 'warm', 'midnight'];
+    const idx = order.indexOf(this.settings.paperFinish);
+    this.settings.paperFinish = order[(idx + 1) % order.length];
+    this.applyAppearance();
+    this.saveSettings();
+    if (this.isXrOpen && this.xrReader) {
+      await this.xrReader.refreshDocumentTexture();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Appearance, HUD, Fullscreen, Drawer
+  // ---------------------------------------------------------------------------
+
+  private applyAppearance(): void {
+    document.documentElement.dataset.atmosphere = this.settings.atmosphere;
+    document.documentElement.dataset.paper = this.settings.paperFinish;
+
+    const themeColor =
+      this.settings.atmosphere === 'ivory'
+        ? '#f4f0e8'
+        : this.settings.atmosphere === 'sepia'
+          ? '#221c16'
+          : '#100f0e';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeColor);
+
+    document.querySelectorAll<HTMLElement>('[data-set-atmosphere]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.setAtmosphere === this.settings.atmosphere);
+    });
+    document.querySelectorAll<HTMLElement>('[data-set-paper]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.setPaper === this.settings.paperFinish);
+    });
+    document.querySelectorAll<HTMLElement>('[data-set-layout]').forEach((el) => {
+      el.classList.toggle('active', el.dataset.setLayout === this.settings.layout);
+    });
+
+    this.chkSeparateCover.checked = this.settings.separateCover;
+    this.btnSpread.classList.toggle('active', this.settings.layout === 'spread');
+  }
+
+  private toggleAppearancePopover(): void {
+    const open = this.appearancePopover.classList.toggle('hidden');
+    this.btnAppearance.classList.toggle('active', !open);
+    if (!open) {
+      this.clearHudTimer();
+      this.reader.classList.remove('hud-hidden');
+    } else {
+      this.scheduleHudHide();
+    }
+  }
+
+  private wakeHud(): void {
+    this.reader.classList.remove('hud-hidden');
+    this.scheduleHudHide();
+  }
+
+  private scheduleHudHide(): void {
+    this.clearHudTimer();
+    if (
+      this.isHudHovered ||
+      !this.appearancePopover.classList.contains('hidden') ||
+      !this.overviewDrawer.classList.contains('hidden') ||
+      !this.shortcutsModal.classList.contains('hidden')
+    ) {
+      return;
+    }
+    this.hudTimer = window.setTimeout(() => {
+      if (!this.meta || this.isXrOpen) return;
+      this.reader.classList.add('hud-hidden');
+    }, 2400);
+  }
+
+  private clearHudTimer(): void {
+    if (this.hudTimer !== null) {
+      window.clearTimeout(this.hudTimer);
+      this.hudTimer = null;
+    }
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      this.showToast('Fullscreen is not available in this browser');
+    }
+  }
+
+  private toggleDrawer(): void {
+    if (this.overviewDrawer.classList.contains('hidden')) {
+      this.openDrawer();
+    } else {
+      this.closeDrawer();
+    }
+  }
+
+  private openDrawer(): void {
+    this.appearancePopover.classList.add('hidden');
+    this.btnAppearance.classList.remove('active');
+    this.drawerBackdrop.classList.remove('hidden');
+    this.overviewDrawer.classList.remove('hidden');
+    this.btnDrawer.classList.add('active');
+    this.clearHudTimer();
+
+    if (this.meta && this.thumbnailsBuiltForDocId !== this.meta.id) {
+      this.buildThumbnailGrid(this.meta);
+    }
+    const visible = this.engine.getVisiblePages(
+      this.currentPage,
+      this.settings.layout,
+      this.settings.separateCover
+    );
+    this.highlightActiveThumbnails(visible);
+  }
+
+  private closeDrawer(): void {
+    this.drawerBackdrop.classList.add('hidden');
+    this.overviewDrawer.classList.add('hidden');
+    this.btnDrawer.classList.remove('active');
+    this.scheduleHudHide();
+  }
+
+  private switchDrawerTab(tab: 'pages' | 'outline'): void {
+    const isPages = tab === 'pages';
+    this.tabPages.classList.toggle('active', isPages);
+    this.tabPages.setAttribute('aria-selected', String(isPages));
+    this.tabOutline.classList.toggle('active', !isPages);
+    this.tabOutline.setAttribute('aria-selected', String(!isPages));
+    this.drawerPages.classList.toggle('hidden', !isPages);
+    this.drawerOutline.classList.toggle('hidden', isPages);
+  }
+
+  private buildThumbnailGrid(meta: DocumentMeta): void {
+    this.thumbnailsBuiltForDocId = meta.id;
+    this.drawerPages.innerHTML = '';
+    if (this.thumbObserver) this.thumbObserver.disconnect();
+
+    this.thumbObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const card = entry.target as HTMLElement;
+          if (card.dataset.rendered === '1') continue;
+          card.dataset.rendered = '1';
+          const pageNum = Number(card.dataset.page);
+          const frame = card.querySelector('.thumb-frame');
+          if (!frame) continue;
+          void this.engine.renderThumbnail(pageNum, 220).then((canvas) => {
+            if (this.meta?.id !== meta.id) return;
+            frame.innerHTML = '';
+            frame.appendChild(canvas);
+          });
+        }
+      },
+      { root: this.drawerPages, rootMargin: '160px' }
+    );
+
+    const frag = document.createDocumentFragment();
+    for (let p = 1; p <= meta.pageCount; p++) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'thumb-card';
+      card.dataset.page = String(p);
+      card.innerHTML = `<div class="thumb-frame"></div><span class="thumb-num">${p}</span>`;
+      card.addEventListener('click', () => {
+        void this.goToPage(p);
+        this.closeDrawer();
+      });
+      this.thumbObserver.observe(card);
+      frag.appendChild(card);
+    }
+    this.drawerPages.appendChild(frag);
+  }
+
+  private highlightActiveThumbnails(visible: number[]): void {
+    const set = new Set(visible);
+    this.drawerPages.querySelectorAll<HTMLElement>('.thumb-card').forEach((card) => {
+      card.classList.toggle('active', set.has(Number(card.dataset.page)));
+    });
+  }
+
+  private buildOutlineList(nodes: OutlineNode[]): void {
+    this.drawerOutline.innerHTML = '';
+    if (!nodes || nodes.length === 0) {
+      this.drawerOutline.innerHTML =
+        '<div class="outline-empty">This document has no embedded table of contents.</div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    const walk = (items: OutlineNode[], depth: number) => {
+      for (const item of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'outline-item';
+        btn.style.paddingLeft = `${10 + depth * 14}px`;
+
+        const titleSpan = document.createElement('span');
+        titleSpan.textContent = item.title;
+        btn.appendChild(titleSpan);
+
+        if (item.pageNumber !== null) {
+          const pageSpan = document.createElement('span');
+          pageSpan.className = 'outline-page';
+          pageSpan.textContent = String(item.pageNumber);
+          btn.appendChild(pageSpan);
+
+          btn.addEventListener('click', () => {
+            if (item.pageNumber !== null) {
+              void this.goToPage(item.pageNumber);
+              this.closeDrawer();
+            }
+          });
+        } else {
+          btn.disabled = true;
+          btn.style.opacity = '0.5';
+        }
+
+        frag.appendChild(btn);
+        if (item.children.length > 0) walk(item.children, depth + 1);
+      }
+    };
+
+    walk(nodes, 0);
+    this.drawerOutline.appendChild(frag);
+  }
+
+  // ---------------------------------------------------------------------------
+  // WebXR Spatial Reading Sanctuary
+  // ---------------------------------------------------------------------------
+
+  private async openXrMode(): Promise<void> {
+    if (!this.meta) return;
+
+    this.closeDrawer();
+    this.appearancePopover.classList.add('hidden');
+    this.btnAppearance.classList.remove('active');
+
+    if (!this.xrReader) {
+      this.xrReader = new SpatialXrReader(this.xrCanvasHost, this.engine, {
+        onNextPage: () => this.nextPage(),
+        onPrevPage: () => this.prevPage(),
+        onToggleSpread: () => this.toggleSpread(),
+        onCyclePaperFinish: () => this.cyclePaperFinish(),
+        onExit: () => void this.closeXrMode(),
+        getState: () => ({
+          visiblePages: this.engine.getVisiblePages(
+            this.currentPage,
+            this.settings.layout,
+            this.settings.separateCover
+          ),
+          pageCount: this.meta?.pageCount ?? 1,
+          layout: this.settings.layout,
+          paperFinish: this.settings.paperFinish,
+        }),
+      });
+    }
+
+    this.isXrOpen = true;
+    this.xrStage.classList.remove('hidden');
+
+    const support = await this.xrReader.detectXrSupport();
+    this.btnXrVr.classList.toggle('hidden', !support.vr);
+    this.btnXrAr.classList.toggle('hidden', !support.ar);
+
+    if (support.vr || support.ar) {
+      this.xrStatusText.textContent = 'WebXR Ready';
+      this.xrHintText.textContent =
+        'Enter VR or AR above · In headset: point & pinch to click, flick thumbstick to turn pages, grip to recenter';
+    } else {
+      this.xrStatusText.textContent = 'Spatial Sanctuary · 3D Preview';
+      this.xrHintText.textContent =
+        'Drag to look around · Click page edges or floating controls · Open on a WebXR headset for immersive VR/AR';
+    }
+
+    this.xrReader.start();
+    await this.xrReader.refreshDocumentTexture();
+  }
+
+  private async closeXrMode(): Promise<void> {
+    if (!this.isXrOpen) return;
+    this.isXrOpen = false;
+    if (this.xrReader) {
+      await this.xrReader.stop();
+    }
+    this.xrStage.classList.add('hidden');
+    await this.renderCurrentView();
+    this.wakeHud();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modals & Toasts
+  // ---------------------------------------------------------------------------
+
+  private toggleShortcutsModal(show: boolean): void {
+    this.shortcutsModal.classList.toggle('hidden', !show);
+    if (show) {
+      this.clearHudTimer();
+    } else {
+      this.scheduleHudHide();
+    }
+  }
+
+  private showToast(message: string): void {
+    this.toastEl.textContent = message;
+    this.toastEl.classList.remove('hidden');
+    if (this.toastTimer) window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => {
+      this.toastEl.classList.add('hidden');
+    }, 2400);
+  }
+}
+
+new FolioApp();

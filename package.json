@@ -1,0 +1,21 @@
+{
+  "name": "beautiful-pdf-reader",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A serene, minimalistic PDF reader crafted for fullscreen and WebXR spatial reading.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^5.0.0",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}
