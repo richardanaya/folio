@@ -145,6 +145,7 @@ export class SpatialXrReader {
     });
     this.pageMesh = new THREE.Mesh(this.createPageGeometry(this.currentAspect, this.isCurved), this.pageMaterial);
     this.pageMesh.name = 'pdf-page-surface';
+    this.pageMesh.visible = false;
     this.folioRig.add(this.pageMesh);
 
     // Soft dark gallery backing & subtle warm edge halo behind the folio
@@ -158,6 +159,7 @@ export class SpatialXrReader {
       this.createPageGeometry(this.currentAspect, this.isCurved, 0.024, -0.008),
       backingMat
     );
+    this.backingMesh.visible = false;
     this.folioRig.add(this.backingMesh);
 
     // 3D hinged turning leaf sitting at the center book spine
@@ -356,6 +358,8 @@ export class SpatialXrReader {
     this.pageTexture = newTexture;
     this.pageMaterial.map = newTexture;
     this.pageMaterial.needsUpdate = true;
+    this.pageMesh.visible = true;
+    this.backingMesh.visible = true;
     if (oldTexture) oldTexture.dispose();
 
     if (Math.abs(aspect - this.currentAspect) > 0.01) {

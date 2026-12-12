@@ -97,6 +97,7 @@ class FolioApp {
 
   private shortcutsModal = document.getElementById('shortcuts-modal') as HTMLElement;
   private btnCloseShortcuts = document.getElementById('btn-close-shortcuts') as HTMLButtonElement;
+  private loadingOverlay = document.getElementById('loading-overlay') as HTMLElement;
   private toastEl = document.getElementById('toast') as HTMLElement;
 
   // Interaction timers & state
@@ -693,27 +694,41 @@ class FolioApp {
   // Document Loading
   // ---------------------------------------------------------------------------
 
+  private setLoading(loading: boolean, transparent = false): void {
+    this.loadingOverlay.classList.toggle('is-transparent', transparent);
+    this.loadingOverlay.classList.toggle('hidden', !loading);
+    if (loading) {
+      this.reader.classList.add('is-loading');
+    } else {
+      this.reader.classList.remove('is-loading');
+    }
+  }
+
   private async openFile(file: File): Promise<void> {
     if (!file.name.toLowerCase().endsWith('.pdf') && file.type !== 'application/pdf') {
       this.showToast('Please choose a PDF document');
       return;
     }
 
+    this.setLoading(true);
     try {
       const buffer = await file.arrayBuffer();
       await this.loadPdfBytes(new Uint8Array(buffer), file.name);
     } catch (err) {
       console.error('Failed to open PDF:', err);
+      this.setLoading(false);
       this.showToast('Could not open that PDF — it may be corrupted or encrypted.');
     }
   }
 
   private async openSampleMonograph(): Promise<void> {
+    this.setLoading(true);
     try {
       const bytes = generateSamplePdf();
       await this.loadPdfBytes(bytes, 'On Quiet Reading.pdf');
     } catch (err) {
       console.error('Failed to open sample PDF:', err);
+      this.setLoading(false);
       this.showToast('Unable to open sample document.');
     }
   }
@@ -723,6 +738,7 @@ class FolioApp {
       await this.closeXrMode();
     }
 
+    this.setLoading(true);
     const meta = await this.engine.loadFromArrayBuffer(bytes, fileName);
     this.finishActiveFlip();
     this.meta = meta;
@@ -747,6 +763,10 @@ class FolioApp {
 
     this.buildOutlineList(meta.outline);
     await this.renderCurrentView();
+
+    // Wait one paint frame so the fully rendered canvases reveal smoothly with zero blank flash
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    this.setLoading(false);
     this.wakeHud();
 
     if (savedPage > 1) {
@@ -949,22 +969,23 @@ class FolioApp {
         this.finishActiveFlip();
       }, 520);
     } else {
-      // Standard render (initial open, cover-to-spread transition, zoom, or resize)
+      // Standard render: render offscreen first, then swap DOM sheets & canvases in a single frame (zero blank flash)
+      const leftTask = this.engine.renderPageOffscreen(visible[0], maxPageW, vpHeight, this.zoom);
+      const rightTask = isTwoPage
+        ? this.engine.renderPageOffscreen(visible[1], maxPageW, vpHeight, this.zoom)
+        : Promise.resolve(null);
+
+      const [leftRes, rightRes] = await Promise.all([leftTask, rightTask]);
+      if (version !== this.renderVersion) return;
+
       this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
       this.sheetRight.classList.toggle('hidden', !isTwoPage);
       this.spineShadow.classList.add('hidden');
 
-      const tasks: Promise<unknown>[] = [
-        this.engine.renderPageToCanvas(visible[0], this.canvasLeft, maxPageW, vpHeight, this.zoom),
-      ];
-      if (isTwoPage) {
-        tasks.push(
-          this.engine.renderPageToCanvas(visible[1], this.canvasRight, maxPageW, vpHeight, this.zoom)
-        );
+      this.engine.blitToCanvas(leftRes.canvas, this.canvasLeft, leftRes.cssWidth, leftRes.cssHeight);
+      if (isTwoPage && rightRes) {
+        this.engine.blitToCanvas(rightRes.canvas, this.canvasRight, rightRes.cssWidth, rightRes.cssHeight);
       }
-
-      await Promise.all(tasks);
-      if (version !== this.renderVersion) return;
 
       if (direction && !reducedMotion && prevVisible.length !== visible.length) {
         this.pageSpread.classList.remove('opening-cover');
@@ -1408,7 +1429,12 @@ class FolioApp {
     }
 
     this.xrReader.start();
-    await this.xrReader.refreshDocumentTexture();
+    this.setLoading(true, true);
+    try {
+      await this.xrReader.refreshDocumentTexture();
+    } finally {
+      this.setLoading(false);
+    }
   }
 
   private async closeXrMode(): Promise<void> {
