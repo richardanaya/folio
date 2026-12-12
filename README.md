@@ -15,7 +15,7 @@ Most browser PDF viewers surround your document with cramped toolbars and harsh 
 - **Single Page & Book Spreads**: Read one focused page at a time or open a two-page book spread with a subtle center spine shadow and optional solo cover alignment.
 - **Eye-Comfort Room Atmospheres**: Switch rooms between *Nocturne*, *Sepia*, and *Ivory* for calm, glare-free reading.
 - **WebXR Spatial Sanctuary**: Float your document in a tranquil curved spatial pavilion in **Immersive VR**, **Passthrough AR** (on supported headsets like Meta Quest, Apple Vision Pro, or Android XR), or **3D Desktop Preview**.
-- **Quietly thoughtful details**: HiDPI flicker-free rendering, predictive next/previous page prefetching, clickable page margins, touch swipes, interactive scrubber, lazy-rendered thumbnail overview grid, PDF Table of Contents, and automatic per-document reading position memory.
+- **Quietly thoughtful details**: HiDPI flicker-free rendering, predictive next/previous page prefetching, clickable pages with 3D book page turns, cursor-anchored wheel zoom, touch swipes, interactive scrubber, lazy-rendered thumbnail overview grid, PDF Table of Contents, and zero stored book history.
 
 ## Keyboard Shortcuts
 

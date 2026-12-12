@@ -4,7 +4,6 @@ import { SpatialXrReader } from './xrReader';
 import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, ReaderSettings } from './types';
 
 const SETTINGS_KEY = 'folio.settings.v2';
-const POSITIONS_KEY = 'folio.positions.v1';
 
 class FolioApp {
   private engine = new PdfEngine();
@@ -129,13 +128,19 @@ class FolioApp {
   private touchStartY = 0;
 
   constructor() {
+    // Purge any legacy per-book reading position data so zero document history is stored
+    try {
+      localStorage.removeItem('folio.positions.v1');
+    } catch {
+      // Ignore storage errors
+    }
     this.loadSettings();
     this.applyAppearance();
     this.bindEvents();
   }
 
   // ---------------------------------------------------------------------------
-  // Settings & Position Persistence
+  // Settings Persistence (UI preferences only; zero book/document data stored)
   // ---------------------------------------------------------------------------
 
   private loadSettings(): void {
@@ -160,33 +165,6 @@ class FolioApp {
   private saveSettings(): void {
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
-    } catch {
-      // Ignore
-    }
-  }
-
-  private getSavedPage(docId: string): number {
-    try {
-      const raw = localStorage.getItem(POSITIONS_KEY);
-      if (!raw) return 1;
-      const map = JSON.parse(raw) as Record<string, number>;
-      const saved = map[docId];
-      return typeof saved === 'number' && saved >= 1 ? saved : 1;
-    } catch {
-      return 1;
-    }
-  }
-
-  private savePagePosition(docId: string, page: number): void {
-    try {
-      const raw = localStorage.getItem(POSITIONS_KEY);
-      const map: Record<string, number> = raw ? (JSON.parse(raw) as Record<string, number>) : {};
-      map[docId] = page;
-      const keys = Object.keys(map);
-      if (keys.length > 40) {
-        delete map[keys[0]];
-      }
-      localStorage.setItem(POSITIONS_KEY, JSON.stringify(map));
     } catch {
       // Ignore
     }
@@ -759,8 +737,7 @@ class FolioApp {
     this.panY = 0;
     this.thumbnailsBuiltForDocId = null;
 
-    const savedPage = this.getSavedPage(meta.id);
-    this.currentPage = Math.max(1, Math.min(meta.pageCount, savedPage));
+    this.currentPage = 1;
 
     this.docTitle.textContent = meta.title;
     this.pageTotal.textContent = String(meta.pageCount);
@@ -775,10 +752,6 @@ class FolioApp {
     this.buildOutlineList(meta.outline);
     await this.renderCurrentView();
     this.wakeHud();
-
-    if (savedPage > 1) {
-      this.showToast(`Resumed at page ${savedPage}`);
-    }
   }
 
   private returnToLanding(): void {
@@ -863,7 +836,6 @@ class FolioApp {
     // When WebXR is active, skip redundant 2D canvas work and update spatial texture directly
     if (this.isXrOpen && this.xrReader) {
       this.currentPage = visible[0];
-      this.savePagePosition(this.meta.id, this.currentPage);
       this.updateChromeState(visible);
       this.lastRenderedVisible = visible;
       this.scheduleSlowSpinner();
@@ -918,7 +890,6 @@ class FolioApp {
         if (version !== this.renderVersion) return;
 
         this.currentPage = visible[0];
-        this.savePagePosition(this.meta.id, this.currentPage);
         this.updateChromeState(visible);
         this.cancelSlowSpinner();
 
@@ -988,7 +959,6 @@ class FolioApp {
         if (version !== this.renderVersion) return;
 
         this.currentPage = visible[0];
-        this.savePagePosition(this.meta.id, this.currentPage);
         this.updateChromeState(visible);
         this.cancelSlowSpinner();
 
@@ -1043,7 +1013,6 @@ class FolioApp {
         if (version !== this.renderVersion) return;
 
         this.currentPage = visible[0];
-        this.savePagePosition(this.meta.id, this.currentPage);
         this.updateChromeState(visible);
 
         this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
