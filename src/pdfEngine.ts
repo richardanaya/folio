@@ -1,6 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
-import type { DocumentMeta, LayoutMode, OutlineNode, PaperFinish } from './types';
+import type { DocumentMeta, LayoutMode, OutlineNode } from './types';
 
 // Configure bundled worker so it works reliably both locally and on GitHub Pages
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
@@ -335,12 +335,11 @@ export class PdfEngine {
   }
 
   /**
-   * Renders a single high-resolution page canvas with paper finish applied,
+   * Renders a single high-resolution page canvas,
    * backed by the deduplicated per-page cache so WebXR never re-renders the same page twice.
    */
   public async renderSingleSpatialPage(
     pageNumber: number,
-    paperFinish: PaperFinish,
     maxPageHeightPx = 1800
   ): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
     const page = await this.getPage(pageNumber);
@@ -351,34 +350,19 @@ export class PdfEngine {
 
     const entry = await this.renderPageBitmap(pageNumber, w, h, scale);
     const raw = entry.canvas;
-
-    if (paperFinish === 'original') {
-      return { canvas: raw, aspect: raw.width / raw.height };
-    }
-
-    const styled = document.createElement('canvas');
-    styled.width = raw.width;
-    styled.height = raw.height;
-    const sctx = styled.getContext('2d', { alpha: false });
-    if (sctx) {
-      this.applyCanvasFilter(sctx, paperFinish);
-      sctx.drawImage(raw, 0, 0);
-      sctx.filter = 'none';
-    }
-    return { canvas: styled, aspect: styled.width / styled.height };
+    return { canvas: raw, aspect: raw.width / raw.height };
   }
 
   /**
    * Composes a high-resolution spatial texture canvas (single page or open two-page book spread
-   * with subtle center spine shadow and paper finish) from deduplicated single-page renders.
+   * with subtle center spine shadow) from deduplicated single-page renders.
    */
   public async renderSpatialTextureCanvas(
     pages: number[],
-    paperFinish: PaperFinish,
     maxPageHeightPx = 1800
   ): Promise<{ canvas: HTMLCanvasElement; aspect: number }> {
     const renderedPages = await Promise.all(
-      pages.map((pageNum) => this.renderSingleSpatialPage(pageNum, 'original', maxPageHeightPx))
+      pages.map((pageNum) => this.renderSingleSpatialPage(pageNum, maxPageHeightPx))
     );
 
     const composite = document.createElement('canvas');
@@ -393,9 +377,7 @@ export class PdfEngine {
       const p = renderedPages[0].canvas;
       composite.width = p.width;
       composite.height = p.height;
-      this.applyCanvasFilter(cctx, paperFinish);
       cctx.drawImage(p, 0, 0);
-      cctx.filter = 'none';
     } else {
       const left = renderedPages[0].canvas;
       const right = renderedPages[1].canvas;
@@ -406,18 +388,16 @@ export class PdfEngine {
       composite.width = wLeft + wRight;
       composite.height = h;
 
-      cctx.fillStyle = paperFinish === 'midnight' ? '#171513' : '#f7f3eb';
+      cctx.fillStyle = '#f7f3eb';
       cctx.fillRect(0, 0, composite.width, composite.height);
 
-      this.applyCanvasFilter(cctx, paperFinish);
       cctx.drawImage(left, 0, 0, wLeft, h);
       cctx.drawImage(right, wLeft, 0, wRight, h);
-      cctx.filter = 'none';
 
       // Subtle tactile book spine crease shadow down the middle
       const spineW = Math.max(24, Math.round(composite.width * 0.032));
       const grad = cctx.createLinearGradient(wLeft - spineW, 0, wLeft + spineW, 0);
-      const shadowAlpha = paperFinish === 'midnight' ? 0.55 : 0.19;
+      const shadowAlpha = 0.19;
       grad.addColorStop(0, 'rgba(15, 12, 10, 0)');
       grad.addColorStop(0.45, `rgba(15, 12, 10, ${shadowAlpha * 0.7})`);
       grad.addColorStop(0.5, `rgba(10, 8, 6, ${shadowAlpha})`);
@@ -431,16 +411,6 @@ export class PdfEngine {
       canvas: composite,
       aspect: composite.width / composite.height,
     };
-  }
-
-  private applyCanvasFilter(ctx: CanvasRenderingContext2D, finish: PaperFinish): void {
-    if (finish === 'warm') {
-      ctx.filter = 'sepia(16%) brightness(97%) contrast(98%)';
-    } else if (finish === 'midnight') {
-      ctx.filter = 'invert(90%) hue-rotate(180deg) sepia(12%) brightness(95%) contrast(96%)';
-    } else {
-      ctx.filter = 'none';
-    }
   }
 
   private blitCanvas(

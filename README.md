@@ -13,7 +13,7 @@ Most browser PDF viewers surround your document with cramped toolbars and harsh 
 - **Effortless opening**: Drag and drop a PDF anywhere onto the window, or click the centerpiece folio card to pick a file from your device. Everything runs **100% locally in your browser** with zero uploads.
 - **Distraction-free Fullscreen**: Floating glass controls stay hidden until you hover the top or bottom edge, leaving only your pages and a whisper-thin reading progress hairline.
 - **Single Page & Book Spreads**: Read one focused page at a time or open a two-page book spread with a subtle center spine shadow and optional solo cover alignment.
-- **Eye-Comfort Atmospheres & Paper Finishes**: Switch rooms between *Nocturne*, *Sepia*, and *Ivory*, and tune paper tones between *Crisp*, *Warm*, and *Midnight Ink* for comfortable late-night reading.
+- **Eye-Comfort Room Atmospheres**: Switch rooms between *Nocturne*, *Sepia*, and *Ivory* for calm, glare-free reading.
 - **WebXR Spatial Sanctuary**: Float your document in a tranquil curved spatial pavilion in **Immersive VR**, **Passthrough AR** (on supported headsets like Meta Quest, Apple Vision Pro, or Android XR), or **3D Desktop Preview**.
 - **Quietly thoughtful details**: HiDPI flicker-free rendering, predictive next/previous page prefetching, clickable page margins, touch swipes, interactive scrubber, lazy-rendered thumbnail overview grid, PDF Table of Contents, and automatic per-document reading position memory.
 
@@ -26,7 +26,7 @@ Most browser PDF viewers surround your document with cramped toolbars and harsh 
 | Toggle Fullscreen | `F` |
 | Single Page / Book Spread | `S` |
 | Pages Grid & Contents | `G` |
-| Atmosphere & Paper Settings | `T` |
+| Atmosphere & Layout Settings | `T` |
 | WebXR Spatial Mode | `X` |
 | Zoom In / Out / Fit | `+` / `-` / `0` (or double-click page) |
 | Open another PDF | `O` |

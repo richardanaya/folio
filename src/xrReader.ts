@@ -1,18 +1,16 @@
 import * as THREE from 'three';
 import type { PdfEngine } from './pdfEngine';
-import type { LayoutMode, PaperFinish } from './types';
+import type { LayoutMode } from './types';
 
 export interface XrCallbacks {
   onNextPage: () => Promise<void>;
   onPrevPage: () => Promise<void>;
   onToggleSpread: () => Promise<void>;
-  onCyclePaperFinish: () => Promise<void>;
   onExit: () => void;
   getState: () => {
     visiblePages: number[];
     pageCount: number;
     layout: LayoutMode;
-    paperFinish: PaperFinish;
   };
 }
 
@@ -310,10 +308,10 @@ export class SpatialXrReader {
           : [state.visiblePages[0], prevPages[1]];
 
       const [underComp, finalComp, frontLeaf, backLeaf] = await Promise.all([
-        this.engine.renderSpatialTextureCanvas(underPages, state.paperFinish, 1800),
-        this.engine.renderSpatialTextureCanvas(state.visiblePages, state.paperFinish, 1800),
-        this.engine.renderSingleSpatialPage(frontPageNum, state.paperFinish, 1800),
-        this.engine.renderSingleSpatialPage(backPageNum, state.paperFinish, 1800),
+        this.engine.renderSpatialTextureCanvas(underPages, 1800),
+        this.engine.renderSpatialTextureCanvas(state.visiblePages, 1800),
+        this.engine.renderSingleSpatialPage(frontPageNum, 1800),
+        this.engine.renderSingleSpatialPage(backPageNum, 1800),
       ]);
 
       if (token !== this.renderToken) return;
@@ -337,7 +335,6 @@ export class SpatialXrReader {
 
     const { canvas, aspect } = await this.engine.renderSpatialTextureCanvas(
       state.visiblePages,
-      state.paperFinish,
       1800
     );
 
@@ -704,7 +701,7 @@ export class SpatialXrReader {
     this.dockGroup.add(this.dockHoverZone);
 
     // Translucent dark-glass pill backing
-    const barGeo = new THREE.PlaneGeometry(1.18, 0.115);
+    const barGeo = new THREE.PlaneGeometry(1.03, 0.115);
     this.dockBarMaterial = new THREE.MeshBasicMaterial({
       color: 0x161412,
       transparent: true,
@@ -741,12 +738,6 @@ export class SpatialXrReader {
           this.rebuildPageGeometry();
           this.updateDockVisuals();
         },
-      },
-      {
-        id: 'paper',
-        label: 'Paper',
-        width: 0.14,
-        onClick: () => void this.callbacks.onCyclePaperFinish(),
       },
       {
         id: 'closer',
@@ -867,15 +858,6 @@ export class SpatialXrReader {
       if (btn.id === 'curve') {
         btn.label = this.isCurved ? 'Curved' : 'Flat';
         btn.active = this.isCurved;
-      }
-      if (btn.id === 'paper') {
-        btn.label =
-          state.paperFinish === 'warm'
-            ? 'Warm'
-            : state.paperFinish === 'midnight'
-              ? 'Night'
-              : 'Crisp';
-        btn.active = state.paperFinish !== 'original';
       }
       if (btn.id === 'closer') {
         btn.label = this.distance < 1.25 ? 'Reset' : 'Closer';

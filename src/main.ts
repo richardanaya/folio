@@ -1,7 +1,7 @@
 import './styles.css';
 import { PdfEngine } from './pdfEngine';
 import { SpatialXrReader } from './xrReader';
-import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, PaperFinish, ReaderSettings } from './types';
+import type { Atmosphere, DocumentMeta, LayoutMode, OutlineNode, ReaderSettings } from './types';
 
 const SETTINGS_KEY = 'folio.settings.v2';
 const POSITIONS_KEY = 'folio.positions.v1';
@@ -26,7 +26,6 @@ class FolioApp {
 
   private settings: ReaderSettings = {
     atmosphere: 'nocturne',
-    paperFinish: 'original',
     layout: 'spread',
     separateCover: false,
   };
@@ -146,9 +145,6 @@ class FolioApp {
       const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
       if (parsed.atmosphere === 'nocturne' || parsed.atmosphere === 'sepia' || parsed.atmosphere === 'ivory') {
         this.settings.atmosphere = parsed.atmosphere;
-      }
-      if (parsed.paperFinish === 'original' || parsed.paperFinish === 'warm' || parsed.paperFinish === 'midnight') {
-        this.settings.paperFinish = parsed.paperFinish;
       }
       if (parsed.layout === 'single' || parsed.layout === 'spread') {
         this.settings.layout = parsed.layout;
@@ -455,25 +451,13 @@ class FolioApp {
       this.scrubberTooltip.classList.add('hidden');
     });
 
-    // Atmosphere & Paper Finish buttons (both landing dots and popover buttons)
+    // Atmosphere buttons (both landing dots and popover buttons)
     document.querySelectorAll<HTMLElement>('[data-set-atmosphere]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const atmo = btn.dataset.setAtmosphere as Atmosphere;
         this.settings.atmosphere = atmo;
         this.applyAppearance();
         this.saveSettings();
-      });
-    });
-
-    document.querySelectorAll<HTMLElement>('[data-set-paper]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const paper = btn.dataset.setPaper as PaperFinish;
-        this.settings.paperFinish = paper;
-        this.applyAppearance();
-        this.saveSettings();
-        if (this.isXrOpen && this.xrReader) {
-          void this.xrReader.refreshDocumentTexture();
-        }
       });
     });
 
@@ -644,9 +628,7 @@ class FolioApp {
       case 't':
       case 'T':
         e.preventDefault();
-        if (this.isXrOpen) {
-          void this.cyclePaperFinish();
-        } else {
+        if (!this.isXrOpen) {
           this.toggleAppearancePopover();
         }
         break;
@@ -1324,24 +1306,12 @@ class FolioApp {
     this.showToast(this.settings.layout === 'spread' ? 'Book spread' : 'Single page');
   }
 
-  private async cyclePaperFinish(): Promise<void> {
-    const order: PaperFinish[] = ['original', 'warm', 'midnight'];
-    const idx = order.indexOf(this.settings.paperFinish);
-    this.settings.paperFinish = order[(idx + 1) % order.length];
-    this.applyAppearance();
-    this.saveSettings();
-    if (this.isXrOpen && this.xrReader) {
-      await this.xrReader.refreshDocumentTexture();
-    }
-  }
-
   // ---------------------------------------------------------------------------
   // Appearance, HUD, Fullscreen, Drawer
   // ---------------------------------------------------------------------------
 
   private applyAppearance(): void {
     document.documentElement.dataset.atmosphere = this.settings.atmosphere;
-    document.documentElement.dataset.paper = this.settings.paperFinish;
 
     const themeColor =
       this.settings.atmosphere === 'ivory'
@@ -1353,9 +1323,6 @@ class FolioApp {
 
     document.querySelectorAll<HTMLElement>('[data-set-atmosphere]').forEach((el) => {
       el.classList.toggle('active', el.dataset.setAtmosphere === this.settings.atmosphere);
-    });
-    document.querySelectorAll<HTMLElement>('[data-set-paper]').forEach((el) => {
-      el.classList.toggle('active', el.dataset.setPaper === this.settings.paperFinish);
     });
     document.querySelectorAll<HTMLElement>('[data-set-layout]').forEach((el) => {
       el.classList.toggle('active', el.dataset.setLayout === this.settings.layout);
@@ -1595,7 +1562,6 @@ class FolioApp {
         onNextPage: () => this.nextPage(),
         onPrevPage: () => this.prevPage(),
         onToggleSpread: () => this.toggleSpread(),
-        onCyclePaperFinish: () => this.cyclePaperFinish(),
         onExit: () => void this.closeXrMode(),
         getState: () => ({
           visiblePages: this.engine.getVisiblePages(
@@ -1605,7 +1571,6 @@ class FolioApp {
           ),
           pageCount: this.meta?.pageCount ?? 1,
           layout: this.settings.layout,
-          paperFinish: this.settings.paperFinish,
         }),
       });
     }
