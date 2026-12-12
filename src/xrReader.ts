@@ -286,11 +286,12 @@ export class SpatialXrReader {
   }
 
   public async refreshDocumentTexture(direction?: 'next' | 'prev'): Promise<void> {
+    // Finalize any in-progress 3D flip BEFORE bumping renderToken so its final spread always lands cleanly
+    this.completeFlipAnimation();
+
     const token = ++this.renderToken;
     const state = this.callbacks.getState();
     if (state.visiblePages.length === 0) return;
-
-    this.completeFlipAnimation();
 
     const prevPages = [...this.lastSpatialPages];
     const canFlip3D =
@@ -318,17 +319,18 @@ export class SpatialXrReader {
       if (token !== this.renderToken) return;
 
       this.applyCompositeCanvas(underComp.canvas, underComp.aspect);
+      const targetPages = [...state.visiblePages];
       this.startFlipLeafAnimation(
         direction,
         frontLeaf.canvas,
         backLeaf.canvas,
         () => {
-          if (token !== this.renderToken) return;
           this.applyCompositeCanvas(finalComp.canvas, finalComp.aspect);
+          this.lastSpatialPages = targetPages;
         }
       );
 
-      this.lastSpatialPages = [...state.visiblePages];
+      this.lastSpatialPages = targetPages;
       this.updateDockVisuals();
       return;
     }
