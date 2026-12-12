@@ -57,6 +57,8 @@ export class SpatialXrReader {
   private flipBackTex: THREE.CanvasTexture | null = null;
   private flipAnim: {
     direction: 'next' | 'prev';
+    halfW: number;
+    fullW: number;
     elapsed: number;
     duration: number;
     onComplete: () => void;
@@ -371,7 +373,8 @@ export class SpatialXrReader {
     this.clearFlipLeafMeshes();
 
     const height = this.currentAspect > 1.15 ? this.folioHeight * 0.88 : this.folioHeight;
-    const halfW = (height * this.currentAspect) / 2;
+    const fullW = height * this.currentAspect;
+    const halfW = fullW / 2;
 
     const frontTex = new THREE.CanvasTexture(frontCanvas);
     frontTex.colorSpace = THREE.SRGBColorSpace;
@@ -383,14 +386,29 @@ export class SpatialXrReader {
     backTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.flipBackTex = backTex;
 
-    const frontGeo = new THREE.PlaneGeometry(halfW, height, 12, 1);
-    const backGeo = new THREE.PlaneGeometry(halfW, height, 12, 1);
+    // 20 horizontal segments so the turning leaf smoothly hugs the book's curvature
+    // with zero clipping or z-fighting at the spine or outer edges
+    const segsX = 20;
+    const frontGeo = new THREE.PlaneGeometry(1, height, segsX, 1);
+    const backGeo = new THREE.PlaneGeometry(1, height, segsX, 1);
 
-    // Position hinge right at spine (x = 0)
-    const offsetX = direction === 'next' ? halfW / 2 : -halfW / 2;
-    frontGeo.translate(offsetX, 0, 0.002);
-    backGeo.rotateY(Math.PI);
-    backGeo.translate(offsetX, 0, -0.002);
+    // Map normalized spine distance s in [0, 1] so right-side faces map u:0->1 from spine->right
+    // and left-side faces map u:0->1 from left->spine (un-mirrored & outward FrontSide winding!)
+    const frontPos = frontGeo.attributes.position;
+    const frontS = new Float32Array(frontPos.count);
+    for (let i = 0; i < frontPos.count; i++) {
+      const x = frontPos.getX(i); // [-0.5, 0.5]
+      frontS[i] = direction === 'next' ? x + 0.5 : 0.5 - x;
+    }
+    frontGeo.userData.spineS = frontS;
+
+    const backPos = backGeo.attributes.position;
+    const backS = new Float32Array(backPos.count);
+    for (let i = 0; i < backPos.count; i++) {
+      const x = backPos.getX(i); // [-0.5, 0.5]
+      backS[i] = direction === 'next' ? 0.5 - x : x + 0.5;
+    }
+    backGeo.userData.spineS = backS;
 
     const frontMat = new THREE.MeshBasicMaterial({ map: frontTex, side: THREE.FrontSide });
     const backMat = new THREE.MeshBasicMaterial({ map: backTex, side: THREE.FrontSide });
@@ -400,16 +418,58 @@ export class SpatialXrReader {
 
     this.flipPivot.clear();
     this.flipPivot.add(this.flipFrontMesh, this.flipBackMesh);
-    this.flipPivot.position.set(0, 0, 0.012);
+    this.flipPivot.position.set(0, 0, 0);
     this.flipPivot.rotation.set(0, 0, 0);
     this.flipPivot.visible = true;
 
     this.flipAnim = {
       direction,
+      halfW,
+      fullW,
       elapsed: 0,
       duration: 0.56,
       onComplete,
     };
+
+    this.updateFlipLeafGeometry(0);
+  }
+
+  private updateFlipLeafGeometry(eased: number): void {
+    if (!this.flipAnim || !this.flipFrontMesh || !this.flipBackMesh) return;
+    const { direction, halfW, fullW } = this.flipAnim;
+    const radius = Math.max(2.35, fullW * 1.65);
+
+    const psi = direction === 'next' ? eased * Math.PI : (1 - eased) * Math.PI;
+    const cosP = Math.cos(psi);
+    const sinP = Math.sin(psi);
+
+    // Outward normal of the front face so front & back stay cleanly separated (zero z-fighting)
+    const nX = direction === 'next' ? -sinP : sinP;
+    const nZ = direction === 'next' ? cosP : -cosP;
+    const sep = 0.0012;
+
+    const deform = (mesh: THREE.Mesh, normalSign: number) => {
+      const geo = mesh.geometry;
+      const pos = geo.attributes.position;
+      const sArr = geo.userData.spineS as Float32Array;
+      for (let i = 0; i < pos.count; i++) {
+        const s = sArr[i];
+        const r = s * halfW;
+        const restX = this.isCurved ? Math.sin(r / radius) * radius : r;
+        const restZ = this.isCurved ? radius - Math.cos(r / radius) * radius : 0;
+
+        // Smoothly lifts off the curved right/left page through forward half-space (always in front of pageMesh)
+        const baseX = cosP * (restX * (1 - sinP) + r * sinP);
+        const baseZ = restZ * (1 - sinP) + r * sinP + 0.006;
+
+        pos.setX(i, baseX + nX * sep * normalSign);
+        pos.setZ(i, baseZ + nZ * sep * normalSign);
+      }
+      pos.needsUpdate = true;
+    };
+
+    deform(this.flipFrontMesh, 1);
+    deform(this.flipBackMesh, -1);
   }
 
   private clearFlipLeafMeshes(): void {
@@ -1115,11 +1175,7 @@ export class SpatialXrReader {
       // Smooth editorial ease-in-out
       const eased =
         rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-      const angle =
-        this.flipAnim.direction === 'next' ? -Math.PI * eased : Math.PI * eased;
-      this.flipPivot.rotation.y = angle;
-      // Subtle organic lift off the book surface mid-turn
-      this.flipPivot.position.z = 0.014 + Math.sin(rawT * Math.PI) * 0.032;
+      this.updateFlipLeafGeometry(eased);
 
       if (rawT >= 1) {
         this.completeFlipAnimation();

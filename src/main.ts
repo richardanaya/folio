@@ -553,6 +553,13 @@ class FolioApp {
       }
     });
 
+    // Finish 3D flip cleanly on exact CSS animationend frame
+    this.flipLeaf.addEventListener('animationend', (e) => {
+      if (e.target === this.flipLeaf) {
+        this.finishActiveFlip();
+      }
+    });
+
     // Window resize
     window.addEventListener('resize', () => {
       if (!this.meta || this.isXrOpen) return;
@@ -840,7 +847,7 @@ class FolioApp {
 
       this.pageSpread.dataset.layout = 'spread';
       this.sheetRight.classList.remove('hidden');
-      this.spineShadow.classList.remove('hidden');
+      this.spineShadow.classList.add('hidden');
 
       if (direction === 'next') {
         // Right leaf (oldRight) lifts and turns to the left, showing newLeft on its back, revealing newRight underneath
@@ -849,6 +856,13 @@ class FolioApp {
 
         // Reveal newRight underneath immediately while oldLeft stays on left until leaf lands
         this.engine.blitToCanvas(nextRight.canvas, this.canvasRight, nextRight.cssWidth, nextRight.cssHeight);
+
+        const rightLeft = this.sheetRight.offsetLeft;
+        const rightW = this.sheetRight.offsetWidth;
+        this.flipLeaf.style.left = `${rightLeft}px`;
+        this.flipLeaf.style.width = `${rightW}px`;
+        this.flipUnderShadow.style.left = `${rightLeft}px`;
+        this.flipUnderShadow.style.width = `${rightW}px`;
 
         this.flipLeaf.className = 'flip-leaf hinge-left';
         this.flipUnderShadow.className = 'flip-under-shadow side-right';
@@ -868,6 +882,13 @@ class FolioApp {
         // Reveal newLeft underneath immediately while oldRight stays on right until leaf lands
         this.engine.blitToCanvas(nextLeft.canvas, this.canvasLeft, nextLeft.cssWidth, nextLeft.cssHeight);
 
+        const leftOffset = this.sheetLeft.offsetLeft;
+        const leftW = this.sheetLeft.offsetWidth;
+        this.flipLeaf.style.left = `${leftOffset}px`;
+        this.flipLeaf.style.width = `${leftW}px`;
+        this.flipUnderShadow.style.left = `${leftOffset}px`;
+        this.flipUnderShadow.style.width = `${leftW}px`;
+
         this.flipLeaf.className = 'flip-leaf hinge-right';
         this.flipUnderShadow.className = 'flip-under-shadow side-left';
         this.flipLayer.classList.remove('hidden');
@@ -882,7 +903,7 @@ class FolioApp {
 
       this.flipTimer = window.setTimeout(() => {
         this.finishActiveFlip();
-      }, 570);
+      }, 640);
     } else if (canAnimateSingleFlip && direction) {
       const nextSingle = await this.engine.renderPageOffscreen(visible[0], maxPageW, vpHeight, this.zoom);
       if (version !== this.renderVersion) return;
@@ -890,6 +911,12 @@ class FolioApp {
       this.pageSpread.dataset.layout = 'single';
       this.sheetRight.classList.add('hidden');
       this.spineShadow.classList.add('hidden');
+
+      const singleW = this.sheetLeft.offsetWidth;
+      this.flipLeaf.style.left = '0px';
+      this.flipLeaf.style.width = `${singleW}px`;
+      this.flipUnderShadow.style.left = '0px';
+      this.flipUnderShadow.style.width = `${singleW}px`;
 
       if (direction === 'next') {
         this.cloneCanvasTo(this.canvasLeft, this.flipCanvasFront);
@@ -920,12 +947,12 @@ class FolioApp {
 
       this.flipTimer = window.setTimeout(() => {
         this.finishActiveFlip();
-      }, 455);
+      }, 520);
     } else {
       // Standard render (initial open, cover-to-spread transition, zoom, or resize)
       this.pageSpread.dataset.layout = isTwoPage ? 'spread' : 'single';
       this.sheetRight.classList.toggle('hidden', !isTwoPage);
-      this.spineShadow.classList.toggle('hidden', !isTwoPage);
+      this.spineShadow.classList.add('hidden');
 
       const tasks: Promise<unknown>[] = [
         this.engine.renderPageToCanvas(visible[0], this.canvasLeft, maxPageW, vpHeight, this.zoom),

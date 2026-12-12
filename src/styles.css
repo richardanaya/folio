@@ -606,8 +606,6 @@ body {
   gap: 0;
   border-radius: 4px;
   box-shadow: var(--sheet-shadow);
-  perspective: 2400px;
-  perspective-origin: 50% 50%;
   transition:
     opacity 0.24s var(--ease-out),
     transform 0.28s var(--ease-out);
@@ -622,11 +620,11 @@ body {
 @keyframes bookOpen {
   0% {
     opacity: 0.72;
-    transform: scale(0.975) rotateY(-8deg);
+    transform: scale(0.975);
   }
   100% {
     opacity: 1;
-    transform: scale(1) rotateY(0deg);
+    transform: scale(1);
   }
 }
 
@@ -649,6 +647,36 @@ body {
 
 .page-spread[data-layout='spread'] #sheet-right {
   border-radius: 0 3px 3px 0;
+}
+
+/* Integrated per-sheet spine gutter shading (never glitches or pops during 3D page turns) */
+.page-spread[data-layout='spread'] #sheet-left::after,
+.page-spread[data-layout='spread'] #sheet-right::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.page-spread[data-layout='spread'] #sheet-left::after {
+  right: 0;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.05) 45%, transparent);
+}
+
+.page-spread[data-layout='spread'] #sheet-right::after {
+  left: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.05) 45%, transparent);
+}
+
+[data-paper='midnight'] .page-spread[data-layout='spread'] #sheet-left::after {
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.48), rgba(0, 0, 0, 0.14) 45%, transparent);
+}
+
+[data-paper='midnight'] .page-spread[data-layout='spread'] #sheet-right::after {
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.48), rgba(0, 0, 0, 0.14) 45%, transparent);
 }
 
 .page-sheet canvas {
@@ -696,7 +724,7 @@ body {
   inset: 0;
   z-index: 8;
   pointer-events: none;
-  perspective: 2400px;
+  perspective: 2600px;
   perspective-origin: 50% 50%;
 }
 
@@ -704,49 +732,39 @@ body {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 50%;
   pointer-events: none;
   opacity: 0;
 }
 
 .flip-under-shadow.side-right {
-  right: 0;
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.08) 45%, transparent);
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.06) 38%, transparent 72%);
 }
 
 .flip-under-shadow.side-left {
-  left: 0;
-  background: linear-gradient(to left, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.08) 45%, transparent);
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.06) 38%, transparent 72%);
 }
 
 .flip-under-shadow.side-full {
-  left: 0;
-  width: 100%;
-  background: linear-gradient(to right, rgba(0, 0, 0, 0.28), transparent 60%);
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.22), transparent 60%);
 }
 
 .flip-leaf {
   position: absolute;
   top: 0;
   bottom: 0;
-  width: 50%;
   transform-style: preserve-3d;
   will-change: transform;
 }
 
 .flip-leaf.hinge-left {
-  right: 0;
   transform-origin: left center;
 }
 
 .flip-leaf.hinge-right {
-  left: 0;
   transform-origin: right center;
 }
 
 .flip-leaf.hinge-single {
-  left: 0;
-  width: 100%;
   transform-origin: left center;
 }
 
@@ -757,7 +775,39 @@ body {
   -webkit-backface-visibility: hidden;
   overflow: hidden;
   background: #ffffff;
-  box-shadow: 0 10px 36px rgba(0, 0, 0, 0.26);
+}
+
+.flip-face-front {
+  transform: translateZ(0.6px);
+}
+
+.flip-face-back {
+  transform: rotateY(180deg) translateZ(0.6px);
+}
+
+/* Matching subtle inner gutter crease on both sides of the turning leaf */
+.flip-leaf.hinge-left .flip-face-front::after,
+.flip-leaf.hinge-right .flip-face-back::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 24px;
+  pointer-events: none;
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.05) 45%, transparent);
+}
+
+.flip-leaf.hinge-left .flip-face-back::after,
+.flip-leaf.hinge-right .flip-face-front::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 24px;
+  pointer-events: none;
+  background: linear-gradient(to left, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.05) 45%, transparent);
 }
 
 [data-paper='midnight'] .flip-face {
@@ -778,20 +828,16 @@ body {
   filter: invert(90%) hue-rotate(180deg) sepia(12%) brightness(95%) contrast(96%);
 }
 
-.flip-face-back {
-  transform: rotateY(180deg);
-}
-
 .flip-sheen {
   position: absolute;
   inset: 0;
   pointer-events: none;
   background: linear-gradient(
     to right,
-    rgba(0, 0, 0, 0.14) 0%,
-    rgba(255, 252, 245, 0.16) 18%,
-    rgba(255, 255, 255, 0) 55%,
-    rgba(0, 0, 0, 0.08) 100%
+    rgba(0, 0, 0, 0.08) 0%,
+    rgba(255, 252, 245, 0.1) 20%,
+    rgba(255, 255, 255, 0) 58%,
+    rgba(0, 0, 0, 0.06) 100%
   );
   opacity: 0;
 }
@@ -878,10 +924,10 @@ body {
     opacity: 0;
   }
   42% {
-    opacity: 0.9;
+    opacity: 0.85;
   }
   58% {
-    opacity: 0.85;
+    opacity: 0.8;
   }
   100% {
     opacity: 0;
@@ -890,10 +936,10 @@ body {
 
 @keyframes underShadowFade {
   0% {
-    opacity: 0.95;
+    opacity: 0.9;
   }
   50% {
-    opacity: 0.6;
+    opacity: 0.45;
   }
   100% {
     opacity: 0;
