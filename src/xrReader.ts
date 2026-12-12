@@ -49,6 +49,12 @@ export class SpatialXrReader {
   private pageTexture: THREE.CanvasTexture | null = null;
 
   private dockGroup = new THREE.Group();
+  private dockBarMesh: THREE.Mesh | null = null;
+  private dockBarMaterial: THREE.MeshBasicMaterial | null = null;
+  private dockHoverZone: THREE.Mesh | null = null;
+  private dockBaseY = -0.66;
+  private dockVisibility = 0;
+  private dockKeepVisibleFor = 0;
   private buttons: SpatialButton[] = [];
   private pageReadoutBtn: SpatialButton | null = null;
   private hoveredButton: SpatialButton | null = null;
@@ -209,6 +215,9 @@ export class SpatialXrReader {
     this.handleResize();
     this.orbitYaw = 0;
     this.orbitPitch = 0.02;
+    this.dockVisibility = 0;
+    this.dockKeepVisibleFor = 0;
+    this.applyDockVisibility();
     this.folioRig.position.set(0, 1.48, -this.distance);
     this.folioRig.rotation.set(0, 0, 0);
     this.renderer.setAnimationLoop(() => this.tick());
@@ -459,25 +468,42 @@ export class SpatialXrReader {
     );
 
     const h = this.currentAspect > 1.15 ? this.folioHeight * 0.88 : this.folioHeight;
-    this.dockGroup.position.set(0, -(h / 2) - 0.105, 0.08);
+    this.dockBaseY = -(h / 2) - 0.105;
+    this.dockGroup.position.set(0, this.dockBaseY - (1 - this.dockVisibility) * 0.024, 0.08);
   }
 
   private buildSpatialDock(): void {
     const h = this.currentAspect > 1.15 ? this.folioHeight * 0.88 : this.folioHeight;
-    this.dockGroup.position.set(0, -(h / 2) - 0.105, 0.08);
+    this.dockBaseY = -(h / 2) - 0.105;
+    this.dockGroup.position.set(0, this.dockBaseY - 0.024, 0.08);
     this.dockGroup.rotation.x = -0.18;
+
+    // Generous invisible hover-detection strip below the folio to reveal dock on hover
+    const hoverGeo = new THREE.PlaneGeometry(1.38, 0.24);
+    const hoverMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.dockHoverZone = new THREE.Mesh(hoverGeo, hoverMat);
+    this.dockHoverZone.position.set(0, -0.01, -0.006);
+    this.dockHoverZone.name = 'dock-hover-zone';
+    this.dockGroup.add(this.dockHoverZone);
 
     // Translucent dark-glass pill backing
     const barGeo = new THREE.PlaneGeometry(1.18, 0.115);
-    const barMat = new THREE.MeshBasicMaterial({
+    this.dockBarMaterial = new THREE.MeshBasicMaterial({
       color: 0x161412,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0,
+      depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const barMesh = new THREE.Mesh(barGeo, barMat);
-    barMesh.position.z = -0.004;
-    this.dockGroup.add(barMesh);
+    this.dockBarMesh = new THREE.Mesh(barGeo, this.dockBarMaterial);
+    this.dockBarMesh.position.z = -0.004;
+    this.dockBarMesh.visible = false;
+    this.dockGroup.add(this.dockBarMesh);
 
     const defs: Array<{
       id: string;
@@ -538,11 +564,14 @@ export class SpatialXrReader {
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
+        opacity: 0,
+        depthWrite: false,
         side: THREE.DoubleSide,
       });
       const geo = new THREE.PlaneGeometry(def.width, 0.078);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cursorX + def.width / 2, 0, 0.004);
+      mesh.visible = false;
       mesh.userData.spatialButtonId = def.id;
       this.dockGroup.add(mesh);
 
@@ -746,6 +775,10 @@ export class SpatialXrReader {
       this.isDragging = false;
     });
 
+    dom.addEventListener('pointerleave', () => {
+      this.pointerNDC.set(-10, -10);
+    });
+
     dom.addEventListener(
       'wheel',
       (e) => {
@@ -758,9 +791,23 @@ export class SpatialXrReader {
     );
   }
 
+  private applyDockVisibility(): void {
+    const v = this.dockVisibility;
+    const shown = v > 0.01;
+    this.dockGroup.position.y = this.dockBaseY - (1 - v) * 0.024;
+    if (this.dockBarMesh && this.dockBarMaterial) {
+      this.dockBarMesh.visible = shown;
+      this.dockBarMaterial.opacity = 0.84 * v;
+    }
+    for (const btn of this.buttons) {
+      btn.mesh.visible = shown;
+      btn.material.opacity = v;
+    }
+  }
+
   private triggerRaycastClick(): void {
     const targets: THREE.Object3D[] = [
-      ...this.buttons.map((b) => b.mesh),
+      ...(this.dockVisibility > 0.25 ? this.buttons.map((b) => b.mesh) : []),
       this.pageMesh,
     ];
     const hits = this.raycaster.intersectObjects(targets, false);
@@ -817,9 +864,10 @@ export class SpatialXrReader {
     }
   }
 
-  private updateHoverState(): void {
+  private updateHoverState(dt: number): void {
     const targets: THREE.Object3D[] = [
       ...this.buttons.map((b) => b.mesh),
+      ...(this.dockHoverZone ? [this.dockHoverZone] : []),
       this.pageMesh,
     ];
 
@@ -842,11 +890,18 @@ export class SpatialXrReader {
     }
 
     let nextHovered: SpatialButton | null = null;
+    let hoveringDockArea = false;
+
     if (hits.length > 0) {
       const hit = hits[0];
       const btnId = hit.object.userData.spatialButtonId as string | undefined;
-      if (btnId && btnId !== 'page') {
-        nextHovered = this.buttons.find((b) => b.id === btnId) ?? null;
+      if (btnId) {
+        hoveringDockArea = true;
+        if (btnId !== 'page') {
+          nextHovered = this.buttons.find((b) => b.id === btnId) ?? null;
+        }
+      } else if (hit.object === this.dockHoverZone) {
+        hoveringDockArea = true;
       }
 
       if (this.renderer.xr.isPresenting) {
@@ -868,6 +923,20 @@ export class SpatialXrReader {
       if (!this.renderer.xr.isPresenting) {
         this.renderer.domElement.style.cursor = this.isDragging ? 'grabbing' : 'grab';
       }
+    }
+
+    // Smoothly reveal the 3D spatial dock only when hovered over
+    if (hoveringDockArea) {
+      this.dockKeepVisibleFor = 0.42;
+    } else if (this.dockKeepVisibleFor > 0) {
+      this.dockKeepVisibleFor = Math.max(0, this.dockKeepVisibleFor - dt);
+    }
+
+    const targetVis = this.dockKeepVisibleFor > 0 ? 1 : 0;
+    const nextVis = this.dockVisibility + (targetVis - this.dockVisibility) * Math.min(1, dt * 11);
+    if (Math.abs(nextVis - this.dockVisibility) > 0.001) {
+      this.dockVisibility = Math.abs(nextVis - targetVis) < 0.004 ? targetVis : nextVis;
+      this.applyDockVisibility();
     }
 
     if (nextHovered !== this.hoveredButton) {
@@ -908,7 +977,7 @@ export class SpatialXrReader {
       this.camera.lookAt(target);
     }
 
-    this.updateHoverState();
+    this.updateHoverState(dt);
     this.renderer.render(this.scene, this.camera);
   }
 

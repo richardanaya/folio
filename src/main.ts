@@ -33,6 +33,8 @@ class FolioApp {
   private dragOverlay = document.getElementById('drag-overlay') as HTMLElement;
 
   private reader = document.getElementById('reader') as HTMLElement;
+  private hudTop = document.getElementById('hud-top') as HTMLElement;
+  private hudBottom = document.getElementById('hud-bottom') as HTMLElement;
   private stageViewport = document.getElementById('stage-viewport') as HTMLElement;
   private pageSpread = document.getElementById('page-spread') as HTMLElement;
   private sheetLeft = document.getElementById('sheet-left') as HTMLElement;
@@ -366,6 +368,7 @@ class FolioApp {
       if (!this.meta) return;
       this.btnPageJump.classList.add('hidden');
       this.pageJumpInput.classList.remove('hidden');
+      this.hudBottom.classList.add('hud-pinned');
       this.pageJumpInput.max = String(this.meta.pageCount);
       this.pageJumpInput.value = String(this.currentPage);
       this.pageJumpInput.focus();
@@ -376,6 +379,7 @@ class FolioApp {
       const val = parseInt(this.pageJumpInput.value, 10);
       this.pageJumpInput.classList.add('hidden');
       this.btnPageJump.classList.remove('hidden');
+      this.hudBottom.classList.remove('hud-pinned');
       if (!Number.isNaN(val) && this.meta) {
         const clamped = Math.max(1, Math.min(this.meta.pageCount, val));
         if (clamped !== this.currentPage) {
@@ -392,6 +396,7 @@ class FolioApp {
       } else if (e.key === 'Escape') {
         this.pageJumpInput.classList.add('hidden');
         this.btnPageJump.classList.remove('hidden');
+        this.hudBottom.classList.remove('hud-pinned');
       }
     });
 
@@ -475,6 +480,7 @@ class FolioApp {
       ) {
         this.appearancePopover.classList.add('hidden');
         this.btnAppearance.classList.remove('active');
+        this.syncHudPins();
       }
     });
 
@@ -499,9 +505,17 @@ class FolioApp {
       void this.xrReader?.enterImmersiveSession('immersive-ar');
     });
 
-    // Fullscreen icon sync & crisp re-render on fullscreen change
+    // Fullscreen icon sync & hover-only HUD behavior in fullscreen
     document.addEventListener('fullscreenchange', () => {
       const isFs = Boolean(document.fullscreenElement);
+      this.reader.classList.toggle('is-fullscreen', isFs);
+      this.reader.classList.remove('cursor-idle');
+      if (isFs) {
+        this.reader.classList.remove('hud-hidden');
+        this.scheduleHudHide();
+      } else {
+        this.wakeHud();
+      }
       this.btnFullscreen.querySelector('.icon-fs-enter')?.classList.toggle('hidden', isFs);
       this.btnFullscreen.querySelector('.icon-fs-exit')?.classList.toggle('hidden', !isFs);
       if (this.meta && !this.isXrOpen) {
@@ -542,6 +556,7 @@ class FolioApp {
       if (!this.appearancePopover.classList.contains('hidden')) {
         this.appearancePopover.classList.add('hidden');
         this.btnAppearance.classList.remove('active');
+        this.syncHudPins();
         return;
       }
       if (this.isXrOpen) {
@@ -927,9 +942,10 @@ class FolioApp {
   }
 
   private toggleAppearancePopover(): void {
-    const open = this.appearancePopover.classList.toggle('hidden');
-    this.btnAppearance.classList.toggle('active', !open);
-    if (!open) {
+    const isNowHidden = this.appearancePopover.classList.toggle('hidden');
+    this.btnAppearance.classList.toggle('active', !isNowHidden);
+    this.syncHudPins();
+    if (!isNowHidden) {
       this.clearHudTimer();
       this.reader.classList.remove('hud-hidden');
     } else {
@@ -937,7 +953,21 @@ class FolioApp {
     }
   }
 
+  private syncHudPins(): void {
+    const topPinned =
+      !this.appearancePopover.classList.contains('hidden') ||
+      !this.overviewDrawer.classList.contains('hidden') ||
+      !this.shortcutsModal.classList.contains('hidden');
+    this.hudTop.classList.toggle('hud-pinned', topPinned);
+  }
+
   private wakeHud(): void {
+    if (document.fullscreenElement) {
+      // In fullscreen, keep HUD hidden until its edge is hovered; only restore idle cursor
+      this.reader.classList.remove('cursor-idle');
+      this.scheduleHudHide();
+      return;
+    }
     this.reader.classList.remove('hud-hidden');
     this.scheduleHudHide();
   }
@@ -950,6 +980,13 @@ class FolioApp {
       !this.overviewDrawer.classList.contains('hidden') ||
       !this.shortcutsModal.classList.contains('hidden')
     ) {
+      return;
+    }
+    if (document.fullscreenElement) {
+      this.hudTimer = window.setTimeout(() => {
+        if (!this.meta || this.isXrOpen || !document.fullscreenElement) return;
+        this.reader.classList.add('cursor-idle');
+      }, 1800);
       return;
     }
     this.hudTimer = window.setTimeout(() => {
@@ -991,6 +1028,7 @@ class FolioApp {
     this.drawerBackdrop.classList.remove('hidden');
     this.overviewDrawer.classList.remove('hidden');
     this.btnDrawer.classList.add('active');
+    this.syncHudPins();
     this.clearHudTimer();
 
     if (this.meta && this.thumbnailsBuiltForDocId !== this.meta.id) {
@@ -1008,6 +1046,7 @@ class FolioApp {
     this.drawerBackdrop.classList.add('hidden');
     this.overviewDrawer.classList.add('hidden');
     this.btnDrawer.classList.remove('active');
+    this.syncHudPins();
     this.scheduleHudHide();
   }
 
@@ -1185,6 +1224,7 @@ class FolioApp {
 
   private toggleShortcutsModal(show: boolean): void {
     this.shortcutsModal.classList.toggle('hidden', !show);
+    this.syncHudPins();
     if (show) {
       this.clearHudTimer();
     } else {

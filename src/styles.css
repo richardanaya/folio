@@ -430,7 +430,7 @@ body {
   right: 0;
   z-index: 20;
   pointer-events: none;
-  transition: opacity 0.45s var(--ease-out), transform 0.45s var(--ease-out);
+  transition: opacity 0.4s var(--ease-out), transform 0.4s var(--ease-out);
 }
 
 .hud-top {
@@ -438,7 +438,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 16px clamp(14px, 2.5vw, 28px);
+  padding: 16px clamp(14px, 2.5vw, 28px) 26px;
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.28), transparent);
 }
 
@@ -450,7 +450,7 @@ body {
   bottom: 0;
   display: flex;
   justify-content: center;
-  padding: 0 16px 20px;
+  padding: 26px 16px 20px;
 }
 
 .reader.hud-hidden .hud-top {
@@ -463,12 +463,40 @@ body {
   transform: translateY(12px);
 }
 
-.reader.hud-hidden .hud * {
+.reader.hud-hidden:not(.is-fullscreen) .hud * {
   pointer-events: none !important;
 }
 
-.reader.hud-hidden {
+.reader.hud-hidden,
+.reader.is-fullscreen.cursor-idle {
   cursor: none;
+}
+
+/* Fullscreen pure reading mode: HUD stays hidden until its edge/bar is hovered */
+.reader.is-fullscreen .hud-top,
+.reader.is-fullscreen .hud-bottom {
+  pointer-events: auto;
+  opacity: 0;
+}
+
+.reader.is-fullscreen .hud-top {
+  transform: translateY(-12px);
+}
+
+.reader.is-fullscreen .hud-bottom {
+  transform: translateY(14px);
+}
+
+.reader.is-fullscreen .hud-top:hover,
+.reader.is-fullscreen .hud-top.hud-pinned,
+.reader.is-fullscreen .hud-bottom:hover,
+.reader.is-fullscreen .hud-bottom.hud-pinned {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.reader.is-fullscreen .progress-hairline-fill {
+  opacity: 0.22;
 }
 
 .hud-group {
@@ -1192,14 +1220,25 @@ body {
 
 .xr-overlay-top {
   position: fixed;
-  top: 18px;
-  left: 20px;
-  right: 20px;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 50;
+  padding: 18px 20px 30px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  pointer-events: none;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(-10px);
+  transition: opacity 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+}
+
+.xr-overlay-top:hover,
+.xr-overlay-top:focus-within,
+.xr-overlay-top.xr-overlay-revealed {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .xr-badge {
@@ -1264,13 +1303,23 @@ body {
 
 .xr-overlay-bottom {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: 12px;
+  left: 0;
+  right: 0;
+  bottom: 0;
   z-index: 50;
+  padding: 24px 16px 14px;
   display: flex;
   justify-content: center;
-  pointer-events: none;
+  pointer-events: auto;
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.35s var(--ease-out), transform 0.35s var(--ease-out);
+}
+
+.xr-overlay-bottom:hover,
+.xr-overlay-bottom.xr-overlay-revealed {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .xr-hint-pill {
