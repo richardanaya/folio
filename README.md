@@ -2,7 +2,7 @@
 
 A serene, minimalistic PDF reader crafted to make reading pages a genuine pleasure—both in **distraction-free Fullscreen** and in **WebXR Spatial Reading**.
 
-**[Open Live Reader on GitHub Pages →](https://richardanaya.github.io/beautiful-pdf-reader/)**
+**[Open Live Reader on GitHub Pages →](https://richardanaya.github.io/folio/)**
 
 ---
 
