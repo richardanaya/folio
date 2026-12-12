@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en" data-atmosphere="nocturne" data-paper="original">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#100f0e" />
+    <meta
+      name="description"
+      content="A serene, minimalistic PDF reader crafted for distraction-free fullscreen and WebXR spatial reading."
+    />
+    <title>Folio — Beautiful PDF Reader</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121110'/%3E%3Cpath d='M16 18c6 0 12 2 16 6 4-4 10-6 16-6v28c-6 0-12 2-16 6-4-4-10-6-16-6V18z' fill='none' stroke='%23e5d6be' stroke-width='2.6' stroke-linejoin='round'/%3E%3Cline x1='32' y1='24' x2='32' y2='52' stroke='%23e5d6be' stroke-width='2.2' opacity='0.75'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500&family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;1,6..72,300;1,6..72,400&display=swap"
+      rel="stylesheet"
+    />
+    <script type="module" crossorigin src="./assets/index-sBNyVk1Z.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/pdfjs-D7FhZtRO.js">
+    <link rel="modulepreload" crossorigin href="./assets/three-DScrFC5U.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-B0y2mAjS.css">
+  </head>
+  <body>
+    <input
+      id="file-input"
+      type="file"
+      accept=".pdf,application/pdf"
+      aria-label="Choose a PDF file to read"
+      hidden
+    />
+
+    <!-- Subtle Ambient Background -->
+    <div class="ambient-bg" aria-hidden="true"></div>
+
+    <!-- Landing Sanctuary -->
+    <main id="landing" class="landing" aria-label="Open a PDF document">
+      <header class="landing-top">
+        <div class="brand-mark">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M3.5 6.5c3 0 6 1 8.5 3 2.5-2 5.5-3 8.5-3v12c-3 0-6 1-8.5 3-2.5-2-5.5-3-8.5-3v-12Z"
+              stroke="currentColor"
+              stroke-width="1.35"
+              stroke-linejoin="round"
+            />
+            <path d="M12 9.5v12" stroke="currentColor" stroke-width="1.2" opacity="0.65" />
+          </svg>
+          <span>Folio</span>
+        </div>
+
+        <div class="landing-top-actions">
+          <div class="atmosphere-dots" role="group" aria-label="Room atmosphere">
+            <button
+              class="atmo-dot"
+              data-set-atmosphere="nocturne"
+              title="Nocturne atmosphere"
+              aria-label="Nocturne atmosphere"
+            ></button>
+            <button
+              class="atmo-dot"
+              data-set-atmosphere="sepia"
+              title="Sepia atmosphere"
+              aria-label="Sepia atmosphere"
+            ></button>
+            <button
+              class="atmo-dot"
+              data-set-atmosphere="ivory"
+              title="Ivory atmosphere"
+              aria-label="Ivory atmosphere"
+            ></button>
+          </div>
+          <a
+            class="quiet-link"
+            href="https://github.com/richardanaya/beautiful-pdf-reader#readme"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            README
+          </a>
+        </div>
+      </header>
+
+      <section class="landing-center">
+        <button
+          id="drop-folio"
+          class="drop-folio"
+          type="button"
+          aria-label="Upload a PDF document by clicking or dragging a file onto the page"
+        >
+          <span class="folio-frame" aria-hidden="true"></span>
+          <span class="folio-glow" aria-hidden="true"></span>
+
+          <span class="folio-emblem" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none">
+              <path
+                class="emblem-left"
+                d="M11 17.5C19 17.5 26.5 20 32 25.5V51C26.5 46 19 43.5 11 43.5V17.5Z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                class="emblem-right"
+                d="M53 17.5C45 17.5 37.5 20 32 25.5V51C37.5 46 45 43.5 53 43.5V17.5Z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                class="emblem-lines"
+                d="M17.5 26.5H25.5M17.5 32.5H24M38.5 26.5H46.5M38.5 32.5H45"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linecap="round"
+                opacity="0.45"
+              />
+            </svg>
+          </span>
+
+          <span class="folio-copy">
+            <span class="folio-title">Drop a PDF to read</span>
+            <span class="folio-subtitle">or click to open from your device</span>
+          </span>
+
+          <span class="folio-meta">
+            <span>Fullscreen</span>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <span>WebXR Spatial</span>
+            <span class="dot-sep" aria-hidden="true">·</span>
+            <span>100% Private</span>
+          </span>
+        </button>
+
+        <div class="landing-secondary">
+          <button id="btn-sample" class="sample-trigger" type="button">
+            <span>Or read a sample monograph</span>
+            <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M3.5 8h9m-3.5-3.5L12.5 8 9 11.5"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <footer class="landing-footer">
+        <span>Drag &amp; drop any PDF anywhere on this page</span>
+      </footer>
+    </main>
+
+    <!-- Reader Stage -->
+    <div id="reader" class="reader hidden" aria-label="PDF Reader">
+      <!-- Top Auto-Hiding HUD -->
+      <header id="hud-top" class="hud hud-top">
+        <div class="hud-group">
+          <button id="btn-close-doc" class="icon-btn" type="button" title="Open another PDF (O)">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M12.5 4.5 7 10l5.5 5.5"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="btn-label">Library</span>
+          </button>
+          <span class="hud-divider" aria-hidden="true"></span>
+          <h1 id="doc-title" class="doc-title">Document</h1>
+        </div>
+
+        <div class="hud-group">
+          <button
+            id="btn-drawer"
+            class="icon-btn"
+            type="button"
+            title="Pages & Contents (G)"
+            aria-label="Pages and contents"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <rect x="3" y="3.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="11.5" y="3.5" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="3" y="11" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+              <rect x="11.5" y="11" width="5.5" height="5.5" rx="1.2" stroke="currentColor" stroke-width="1.35" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-appearance"
+            class="icon-btn"
+            type="button"
+            title="Atmosphere & Paper (T)"
+            aria-label="Atmosphere and paper settings"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.2" stroke="currentColor" stroke-width="1.35" />
+              <path d="M10 3.8a6.2 6.2 0 0 1 0 12.4V3.8Z" fill="currentColor" opacity="0.7" />
+            </svg>
+          </button>
+
+          <button
+            id="btn-enter-xr"
+            class="icon-btn icon-btn-accent"
+            type="button"
+            title="WebXR Spatial Reading (X)"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M2.8 7.6A2.2 2.2 0 0 1 5 5.4h10a2.2 2.2 0 0 1 2.2 2.2v4.6a2.2 2.2 0 0 1-2.2 2.2h-2.4a1.4 1.4 0 0 1-1.26-.78l-.62-1.24a.8.8 0 0 0-1.44 0l-.62 1.24a1.4 1.4 0 0 1-1.26.78H5a2.2 2.2 0 0 1-2.2-2.2V7.6Z"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linejoin="round"
+              />
+              <circle cx="6.8" cy="9.9" r="1.35" fill="currentColor" opacity="0.8" />
+              <circle cx="13.2" cy="9.9" r="1.35" fill="currentColor" opacity="0.8" />
+            </svg>
+            <span class="btn-label">WebXR</span>
+          </button>
+
+          <button
+            id="btn-fullscreen"
+            class="icon-btn"
+            type="button"
+            title="Toggle Fullscreen (F)"
+            aria-label="Toggle fullscreen"
+          >
+            <svg class="icon-fs-enter" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M3.5 7.5V4a.5.5 0 0 1 .5-.5h3.5M12.5 3.5H16a.5.5 0 0 1 .5.5v3.5M16.5 12.5V16a.5.5 0 0 1-.5.5h-3.5M7.5 16.5H4a.5.5 0 0 1-.5-.5v-3.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <svg class="icon-fs-exit hidden" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path
+                d="M7.5 3.5V7a.5.5 0 0 1-.5.5H3.5M16.5 7.5H13a.5.5 0 0 1-.5-.5V3.5M12.5 16.5V13a.5.5 0 0 1 .5-.5h3.5M3.5 12.5H7a.5.5 0 0 1 .5.5v3.5"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <button
+            id="btn-shortcuts"
+            class="icon-btn"
+            type="button"
+            title="Keyboard Shortcuts (?)"
+            aria-label="Keyboard shortcuts"
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.8" stroke="currentColor" stroke-width="1.35" />
+              <path
+                d="M8.4 8.1a1.75 1.75 0 1 1 2.7 1.47c-.6.4-1.1.83-1.1 1.63v.3"
+                stroke="currentColor"
+                stroke-width="1.35"
+                stroke-linecap="round"
+              />
+              <circle cx="10" cy="13.8" r="0.8" fill="currentColor" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Main Page Viewport -->
+      <div id="stage-viewport" class="stage-viewport">
+        <!-- Quiet margin turn zones -->
+        <button
+          id="nav-zone-prev"
+          class="nav-zone nav-zone-prev"
+          type="button"
+          aria-label="Previous page"
+        >
+          <span class="nav-chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M15 5.5 8.5 12l6.5 6.5"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+        </button>
+
+        <div id="page-spread" class="page-spread" data-layout="single">
+          <div id="sheet-left" class="page-sheet">
+            <canvas id="canvas-left"></canvas>
+          </div>
+          <div id="spine-shadow" class="spine-shadow hidden" aria-hidden="true"></div>
+          <div id="sheet-right" class="page-sheet hidden">
+            <canvas id="canvas-right"></canvas>
+          </div>
+        </div>
+
+        <button
+          id="nav-zone-next"
+          class="nav-zone nav-zone-next"
+          type="button"
+          aria-label="Next page"
+        >
+          <span class="nav-chevron" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none">
+              <path
+                d="M9 5.5 15.5 12 9 18.5"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+        </button>
+      </div>
+
+      <!-- Bottom Floating Glass Control Pill -->
+      <footer id="hud-bottom" class="hud hud-bottom">
+        <div class="control-pill">
+          <button id="btn-prev" class="pill-btn" type="button" title="Previous page (←)" aria-label="Previous page">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path
+                d="M11.5 4.2 6.5 9l5 4.8"
+                stroke="currentColor"
+                stroke-width="1.45"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <div class="page-indicator-wrap">
+            <button id="btn-page-jump" class="page-indicator" type="button" title="Click to jump to page">
+              <span id="page-label">1</span>
+              <span class="page-sep">/</span>
+              <span id="page-total">1</span>
+            </button>
+            <input
+              id="page-jump-input"
+              class="page-jump-input hidden"
+              type="number"
+              min="1"
+              aria-label="Jump to page number"
+            />
+          </div>
+
+          <div id="scrubber" class="scrubber" role="slider" aria-label="Reading progress" tabindex="0">
+            <div class="scrubber-track">
+              <div id="scrubber-fill" class="scrubber-fill"></div>
+            </div>
+            <div id="scrubber-tooltip" class="scrubber-tooltip hidden">Page 1</div>
+          </div>
+
+          <button id="btn-next" class="pill-btn" type="button" title="Next page (→)" aria-label="Next page">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path
+                d="M6.5 4.2 11.5 9l-5 4.8"
+                stroke="currentColor"
+                stroke-width="1.45"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <span class="pill-sep" aria-hidden="true"></span>
+
+          <button
+            id="btn-spread"
+            class="pill-btn"
+            type="button"
+            title="Toggle Two-Page Book Spread (S)"
+            aria-label="Toggle two-page spread"
+          >
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <rect x="2.2" y="3.5" width="6.2" height="11" rx="1" stroke="currentColor" stroke-width="1.3" />
+              <rect x="9.6" y="3.5" width="6.2" height="11" rx="1" stroke="currentColor" stroke-width="1.3" />
+            </svg>
+          </button>
+
+          <button id="btn-zoom-out" class="pill-btn" type="button" title="Zoom out (-)" aria-label="Zoom out">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M4.5 9h9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <button id="btn-zoom-reset" class="zoom-readout" type="button" title="Reset zoom (0)">
+            100%
+          </button>
+
+          <button id="btn-zoom-in" class="pill-btn" type="button" title="Zoom in (+)" aria-label="Zoom in">
+            <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 4.5v9M4.5 9h9" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+      </footer>
+
+      <!-- Always-present Whisper Progress Hairline -->
+      <div class="progress-hairline" aria-hidden="true">
+        <div id="progress-hairline-fill" class="progress-hairline-fill"></div>
+      </div>
+
+      <!-- Appearance Popover -->
+      <aside id="appearance-popover" class="popover hidden" aria-label="Appearance settings">
+        <div class="popover-section">
+          <div class="popover-label">Room Atmosphere</div>
+          <div class="segmented" role="group">
+            <button class="seg-btn" data-set-atmosphere="nocturne" type="button">Nocturne</button>
+            <button class="seg-btn" data-set-atmosphere="sepia" type="button">Sepia</button>
+            <button class="seg-btn" data-set-atmosphere="ivory" type="button">Ivory</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">Paper Finish</div>
+          <div class="segmented" role="group">
+            <button class="seg-btn" data-set-paper="original" type="button">Crisp</button>
+            <button class="seg-btn" data-set-paper="warm" type="button">Warm</button>
+            <button class="seg-btn" data-set-paper="midnight" type="button">Midnight</button>
+          </div>
+        </div>
+
+        <div class="popover-section">
+          <div class="popover-label">Page Layout</div>
+          <div class="segmented" role="group">
+            <button class="seg-btn" data-set-layout="single" type="button">Single</button>
+            <button class="seg-btn" data-set-layout="spread" type="button">Book Spread</button>
+          </div>
+          <label class="toggle-row">
+            <span>Keep cover page solo</span>
+            <input id="chk-separate-cover" type="checkbox" checked />
+          </label>
+        </div>
+      </aside>
+
+      <!-- Overview & Table of Contents Drawer -->
+      <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+      <aside id="overview-drawer" class="drawer hidden" aria-label="Pages and table of contents">
+        <div class="drawer-header">
+          <div class="drawer-tabs" role="tablist">
+            <button id="tab-pages" class="drawer-tab active" type="button" role="tab" aria-selected="true">
+              Pages
+            </button>
+            <button id="tab-outline" class="drawer-tab" type="button" role="tab" aria-selected="false">
+              Contents
+            </button>
+          </div>
+          <button id="btn-close-drawer" class="icon-btn" type="button" aria-label="Close drawer">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5.5 5.5 14.5 14.5M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div id="drawer-pages" class="drawer-body thumbnail-grid"></div>
+        <div id="drawer-outline" class="drawer-body outline-list hidden"></div>
+      </aside>
+    </div>
+
+    <!-- WebXR Spatial Sanctuary Stage -->
+    <div id="xr-stage" class="xr-stage hidden" aria-label="WebXR Spatial Reader">
+      <div id="xr-canvas-host" class="xr-canvas-host"></div>
+
+      <div class="xr-overlay-top">
+        <div class="xr-badge">
+          <span class="xr-dot" aria-hidden="true"></span>
+          <span id="xr-status-text">Spatial Sanctuary</span>
+        </div>
+
+        <div class="xr-top-actions">
+          <button id="btn-xr-vr" class="xr-action-btn hidden" type="button">Enter VR Headset</button>
+          <button id="btn-xr-ar" class="xr-action-btn hidden" type="button">Enter AR Passthrough</button>
+          <button id="btn-xr-exit" class="xr-action-btn xr-exit-btn" type="button">Return to 2D</button>
+        </div>
+      </div>
+
+      <div class="xr-overlay-bottom">
+        <div class="xr-hint-pill">
+          <span id="xr-hint-text">
+            Drag to look around · Click page edges or use ← / → to turn pages · Scroll to adjust distance
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Whole-Page Drag & Drop Veil -->
+    <div id="drag-overlay" class="drag-overlay hidden" aria-hidden="true">
+      <div class="drag-overlay-card">
+        <div class="drag-ring"></div>
+        <p class="drag-title">Release to open PDF</p>
+        <p class="drag-sub">Rendered privately in your browser</p>
+      </div>
+    </div>
+
+    <!-- Shortcuts Modal -->
+    <div id="shortcuts-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Reading Shortcuts</h2>
+          <button id="btn-close-shortcuts" class="icon-btn" type="button" aria-label="Close">
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M5.5 5.5 14.5 14.5M14.5 5.5l-9 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="shortcut-grid">
+          <div class="shortcut-row"><span>Next / Previous page</span><kbd>→</kbd> <kbd>←</kbd> <kbd>Space</kbd></div>
+          <div class="shortcut-row"><span>First / Last page</span><kbd>Home</kbd> <kbd>End</kbd></div>
+          <div class="shortcut-row"><span>Toggle Fullscreen</span><kbd>F</kbd></div>
+          <div class="shortcut-row"><span>Single / Book Spread</span><kbd>S</kbd></div>
+          <div class="shortcut-row"><span>Pages &amp; Contents</span><kbd>G</kbd></div>
+          <div class="shortcut-row"><span>Atmosphere &amp; Paper</span><kbd>T</kbd></div>
+          <div class="shortcut-row"><span>WebXR Spatial Mode</span><kbd>X</kbd></div>
+          <div class="shortcut-row"><span>Zoom in / out / fit</span><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></div>
+          <div class="shortcut-row"><span>Open new PDF</span><kbd>O</kbd></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle Toast Notification -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  </body>
+</html>
